@@ -21,8 +21,8 @@ Changes since last release
       currently does not work with applications that require less than
       20 ms latency.)
 
-    * The 68000 processor is no longer supported; a 68020 or better is
-      required.
+    * A separate 68000 build is available again. The default m68k build
+      still requires a 68020 or better.
 
 For a full log of everything that has been updated, see the
 ChangeLog file.

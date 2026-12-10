@@ -2853,7 +2853,7 @@ AHIsub_GetAttr:
 	popm	d0-d1
 
 	and.l	#~(AHI_TagBaseR),d0
-	cmp.l	#AHIDB_Data & ~(AHI_TagBaseR),d0
+	cmp.l	#AHIDB_Data&~(AHI_TagBaseR),d0
 	bhi	.default
 	sub.w	#100,d0
 	lsl.w	#1,d0

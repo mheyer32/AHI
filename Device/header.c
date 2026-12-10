@@ -271,14 +271,18 @@ _DevInit( struct AHIBase*  device,
   device->ahib_SegList = (BPTR) seglist;
 
 #if defined( __mc68000__ )
-  // Make sure we're running on a M68020 or better
-  
-  if( ( sysbase->AttnFlags & AFF_68020 ) == 0 )
+# if !defined( AHI_REQUIRED_ATTN )
+#  error The device build must specify its minimum CPU
+# endif
+# if AHI_REQUIRED_ATTN != 0
+  /* This entry is compiled for 68000 even when the device needs a later CPU. */
+  if( ( sysbase->AttnFlags & AHI_REQUIRED_ATTN ) == 0 )
   {
     Alert( ( AN_Unknown | ACPU_InstErr ) & (~AT_DeadEnd) );
     DeleteLibrary( &device->ahib_Library );
     return NULL;
   }
+# endif
 #endif
 
   InitSemaphore( &device->ahib_Lock );

@@ -72,7 +72,20 @@ OBJECTS		+= elfloader.o warpup.o
 endif
 
 ifeq ($(host_cpu),m68k)
+# GCC defines __mc68000__ for every m68k target. Combined targets such as
+# -m68020-60 define several CPUs; their lowest ISA is the minimum required.
+M68K_CPUS := $(sort $(shell $(CC) $(CPPFLAGS) $(CFLAGS) -dM -E -x c /dev/null | \
+	sed -n 's/^\#define __mc\(680[012346]0\)__ 1$$/\1/p'))
+ifeq ($(strip $(M68K_CPUS)),)
+$(error Cannot determine the m68k compiler target)
+endif
+M68K_CPU := $(firstword $(filter-out 68000,$(M68K_CPUS)) 68000)
+M68K_REQUIRED_ATTN := $(if $(filter 68000,$(M68K_CPU)),0,AFF_$(M68K_CPU))
+override CPPFLAGS += -DAHI_REQUIRED_ATTN=$(M68K_REQUIRED_ATTN)
+
+ifneq ($(filter 68020 68030 68040 68060,$(M68K_CPU)),)
 OBJECTS		+= addroutines_68k.o dspechofuncs_68k.o
+endif
 endif
 
 #ifeq ($(host_cpu),powerpc)
@@ -152,6 +165,12 @@ Makefile: Makefile.in ../config.status
 %.o:	%.s
 	$(AS) $(ASFLAGS) $< -o $@
 
+ifeq ($(host_cpu),m68k)
+# The resident entry and its gateway must reach the CPU check on a 68000.
+header.o gatestubs.o: %.o: %.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -m68000 -c $< -o $@
+endif
+
 $(EXECUTABLE):		$(OBJECTS) libaddroutines.a
 	$(CC) $(LDFLAGS) $^ $(LIBS) -o $@
 
@@ -159,6 +178,10 @@ libaddroutines.a:	addroutines_hifi.o addroutines_lofi.o \
 			addroutines_32bit.o addroutines_71.o dspechofuncs.o
 	$(AR) $(ARFLAGS) $@ $^
 	$(RANLIB) $@
+
+# Reconfiguring the CPU must not reuse objects built for a different ISA.
+$(OBJECTS) addroutines_hifi.o addroutines_lofi.o addroutines_32bit.o \
+	addroutines_71.o dspechofuncs.o: Makefile
 
 version.h:	version.rev version.date \
 		$(top_srcdir)/version.ver $(top_srcdir)/version.rev
