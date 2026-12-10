@@ -38,6 +38,7 @@
 #include "header.h"
 #include "misc.h"
 #include "mixer.h"
+#include "mixertimer.h"
 #include "modeinfo.h"
 #include "requester.h"
 #include "sound.h"

@@ -195,6 +195,8 @@ struct AHIChannelData
   UWORD   cd_ChannelNo;
   UWORD   cd_Pad3;
   LONG    cd_AntiClickCount;
+  struct AHIMixTable *cd_LeftTable;
+  struct AHIMixTable *cd_RightTable;
 };
 
 #define AHIACB_NOMIXING 31              /* private ahiac_Flags flag */
@@ -240,6 +242,8 @@ struct AHIPrivAudioCtrl
   #ifdef __AMIGAOS4__
   struct AHIsubIFace*        ahiac_IAHIsub;
   #endif
+  struct AHIMixTable*         ahiac_MixTables;
+  ULONG                      ahiac_NextMixTable;
 };
 
 #endif /* ahi_ahi_def_h */

@@ -1,6 +1,12 @@
 
 Changes since last release
 ¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯
+    * Faster 8-bit mono to LoFi stereo mixing on the 68020 and later,
+      without reducing volume precision. Unity master volume avoids
+      unnecessary scaling.
+
+    * Corrected buffer advancement after silent LoFi segments.
+
     * Anti-click mixing routines, which makes AHI search for a
       zero-crossing before playing a new note
 

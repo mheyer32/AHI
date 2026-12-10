@@ -37,6 +37,7 @@
 #undef  __NOGLOBALIFACE__
 
 #include "ahi_def.h"
+#include "mixertables.h"
 
 #include "addroutines.h"
 #include "debug.h"
@@ -145,6 +146,20 @@ InitMixroutine( struct AHIPrivAudioCtrl *audioctrl )
       audioctrl->ac.ahiac_Sounds * sizeof( struct AHISoundData ),
       data_flags );
 
+  audioctrl->ahiac_MixTables = NULL;
+  audioctrl->ahiac_NextMixTable = 0;
+  if( audioctrl->ahiac_ChannelDatas == NULL
+      || audioctrl->ahiac_SoundDatas == NULL )
+    return FALSE;
+#if defined(__mc68020__) || defined(__mc68030__) || \
+    defined(__mc68040__) || defined(__mc68060__)
+  /* Optional acceleration: low-memory machines retain the original mixer. */
+  if( MixBackend == MB_NATIVE && audioctrl->ac.ahiac_BuffType == AHIST_S16S )
+    audioctrl->ahiac_MixTables = AHIAllocVec(
+        2UL * audioctrl->ac.ahiac_Channels * sizeof( struct AHIMixTable ),
+        data_flags );
+#endif
+
   // Now link the list and fill in the channel number for each structure.
 
   if( audioctrl->ahiac_ChannelDatas != NULL
@@ -230,6 +245,9 @@ CleanUpMixroutine( struct AHIPrivAudioCtrl *audioctrl )
 
   AHIFreeVec( audioctrl->ahiac_ChannelDatas );
   audioctrl->ahiac_ChannelDatas = NULL;
+
+  AHIFreeVec( audioctrl->ahiac_MixTables );
+  audioctrl->ahiac_MixTables = NULL;
 }
 
 
@@ -700,6 +718,72 @@ SelectAddRoutine ( Fixed     VolumeLeft,
 }
 
 
+/* The C backends use different gain and phase precision. Only replace the
+   native 020+ routine, and leave its zero-crossing and silent paths intact. */
+static LONG
+AddChannelSamples( struct AHIPrivAudioCtrl *audioctrl,
+                   struct AHIChannelData *cd, LONG samples,
+                   void **dst, BOOL stop_at_zero, BOOL initialize )
+{
+  if( audioctrl->ac.ahiac_Flags & AHIACF_HIFI )
+  {
+    cd->cd_TempStartPointL   = cd->cd_StartPointL;
+    cd->cd_TempStartPointR   = cd->cd_StartPointR;
+    cd->cd_TempStartPointRL  = cd->cd_StartPointRL;
+    cd->cd_TempStartPointRR  = cd->cd_StartPointRR;
+    cd->cd_TempStartPointSL  = cd->cd_StartPointSL;
+    cd->cd_TempStartPointSR  = cd->cd_StartPointSR;
+    cd->cd_TempStartPointC   = cd->cd_StartPointC;
+    cd->cd_TempStartPointLFE = cd->cd_StartPointLFE;
+  }
+#if defined(__mc68020__) || defined(__mc68030__) || \
+    defined(__mc68040__) || defined(__mc68060__)
+  if( initialize || ( !stop_at_zero && audioctrl->ahiac_MixTables != NULL
+      && cd->cd_AddRoutine == (APTR) AddLofiByteStereo
+      && ( (WORD) (cd->cd_ScaleLeft >> 8) != 0
+           || (WORD) (cd->cd_ScaleRight >> 8) != 0 ) ) )
+  {
+    WORD left = (WORD) (cd->cd_ScaleLeft >> 8);
+    WORD right = (WORD) (cd->cd_ScaleRight >> 8);
+    const WORD *left_samples, *right_samples;
+    /* A different channel can evict either reference between segments. */
+    if( left == 0 )
+      cd->cd_LeftTable = NULL;
+    else if( cd->cd_LeftTable == NULL || cd->cd_LeftTable->gain != left )
+      cd->cd_LeftTable = FindMixTable( audioctrl, left, NULL );
+    if( right == 0 )
+      cd->cd_RightTable = NULL;
+    else if( cd->cd_RightTable == NULL || cd->cd_RightTable->gain != right )
+      cd->cd_RightTable = FindMixTable( audioctrl, right, cd->cd_LeftTable );
+    left_samples = cd->cd_LeftTable ? cd->cd_LeftTable->samples : NULL;
+    right_samples = cd->cd_RightTable ? cd->cd_RightTable->samples : NULL;
+    if( initialize )
+      return WriteLofiByteStereoTable( samples, left_samples, right_samples,
+          cd->cd_DataStart, dst, cd->cd_Add, &cd->cd_Offset,
+          left == 0 ? 2 : (right == 0 ? 1 : 3) );
+    return AddLofiByteStereoTable( samples, left_samples, right_samples,
+        cd->cd_DataStart, dst, cd->cd_Add, &cd->cd_Offset,
+        left == 0 ? 2 : (right == 0 ? 1 : 3) );
+  }
+#endif
+  return ((ADDFUNC *) cd->cd_AddRoutine)( samples,
+      cd->cd_ScaleLeft, cd->cd_ScaleRight,
+      &cd->cd_TempStartPointL, &cd->cd_TempStartPointR,
+      cd->cd_DataStart, dst, cd->cd_FirstOffsetI,
+      cd->cd_Add, &cd->cd_Offset, stop_at_zero );
+}
+
+static void
+FinishMixInitialization( UBYTE **unwritten, UBYTE *end )
+{
+  if( *unwritten != NULL )
+  {
+    if( *unwritten != end )
+      memset( *unwritten, 0, end - *unwritten );
+    *unwritten = NULL;
+  }
+}
+
 /******************************************************************************
 ** Mix ************************************************************************
 ******************************************************************************/
@@ -716,9 +800,19 @@ Mix( struct Hook*             unused_Hook,
   void                  *dstptr;
   LONG                   samplesleft;
 
-  /* Clear the buffer */
+  UBYTE *buffer_start = dst;
+  UBYTE *buffer_end = buffer_start + audioctrl->ahiac_BuffSizeNow;
+  UBYTE *unwritten = NULL;
 
-  memset( dst, 0, audioctrl->ahiac_BuffSizeNow );
+#if defined(__mc68020__) || defined(__mc68030__) || \
+    defined(__mc68040__) || defined(__mc68060__)
+  if( MixBackend == MB_NATIVE && audioctrl->ahiac_MixTables != NULL
+      && audioctrl->ac.ahiac_BuffType == AHIST_S16S
+      && audioctrl->ahiac_WetList != NULL )
+    unwritten = buffer_start;
+  else
+#endif
+    memset( dst, 0, audioctrl->ahiac_BuffSizeNow );
   /* Mix the samples */
 
   audioctrl->ahiac_WetOrDry = AHIEDM_WET;
@@ -744,6 +838,7 @@ Mix( struct Hook*             unused_Hook,
           cd->cd_EOS = FALSE;
           if(audioctrl->ac.ahiac_SoundFunc != NULL)
           {
+            FinishMixInitialization( &unwritten, buffer_end );
             CallSoundHook( audioctrl, &cd->cd_ChannelNo );
           }
         }
@@ -761,26 +856,10 @@ Mix( struct Hook*             unused_Hook,
 
           if( try_samples > 0 )
           {
-            cd->cd_TempStartPointL   = cd->cd_StartPointL;
-            cd->cd_TempStartPointR   = cd->cd_StartPointR;
-            cd->cd_TempStartPointRL  = cd->cd_StartPointRL;
-            cd->cd_TempStartPointRR  = cd->cd_StartPointRR;
-            cd->cd_TempStartPointSL  = cd->cd_StartPointSL;
-            cd->cd_TempStartPointSR  = cd->cd_StartPointSR;
-            cd->cd_TempStartPointC   = cd->cd_StartPointC;
-            cd->cd_TempStartPointLFE = cd->cd_StartPointLFE;
 
-            processed = ((ADDFUNC *) cd->cd_AddRoutine)( try_samples,
-                                                         cd->cd_ScaleLeft,
-                                                         cd->cd_ScaleRight,
-                                                        &cd->cd_TempStartPointL,
-                                                        &cd->cd_TempStartPointR,
-                                                         cd->cd_DataStart,
-                                                        &dstptr,
-                                                         cd->cd_FirstOffsetI,
-                                                         cd->cd_Add,
-                                                        &cd->cd_Offset, 
-                                                         TRUE );
+            FinishMixInitialization( &unwritten, buffer_end );
+            processed = AddChannelSamples( audioctrl, cd, try_samples,
+                                           &dstptr, TRUE, FALSE );
 
             cd->cd_Samples -= processed;
             samplesleft    -= processed;
@@ -873,26 +952,28 @@ Mix( struct Hook*             unused_Hook,
 
           if( samples > 0 )
           {
-            cd->cd_TempStartPointL   = cd->cd_StartPointL;
-            cd->cd_TempStartPointR   = cd->cd_StartPointR;
-            cd->cd_TempStartPointRL  = cd->cd_StartPointRL;
-            cd->cd_TempStartPointRR  = cd->cd_StartPointRR;
-            cd->cd_TempStartPointSL  = cd->cd_StartPointSL;
-            cd->cd_TempStartPointSR  = cd->cd_StartPointSR;
-            cd->cd_TempStartPointC   = cd->cd_StartPointC;
-            cd->cd_TempStartPointLFE = cd->cd_StartPointLFE;
 	    
-	    processed = ((ADDFUNC *) cd->cd_AddRoutine)( samples,
-                                                         cd->cd_ScaleLeft,
-                                                         cd->cd_ScaleRight,
-                                                        &cd->cd_TempStartPointL,
-                                                        &cd->cd_TempStartPointR,
-                                                         cd->cd_DataStart,
-                                                        &dstptr,
-                                                         cd->cd_FirstOffsetI,
-                                                         cd->cd_Add,
-                                                        &cd->cd_Offset,
-                                                         FALSE );
+            BOOL initialize = FALSE;
+#if defined(__mc68020__) || defined(__mc68030__) || \
+    defined(__mc68040__) || defined(__mc68060__)
+            if( unwritten != NULL )
+            {
+              ULONG source = (ULONG) cd->cd_DataStart;
+              if( cd->cd_AddRoutine == (APTR) AddLofiByteStereo
+                  && ( (WORD)(cd->cd_ScaleLeft >> 8) != 0
+                       || (WORD)(cd->cd_ScaleRight >> 8) != 0 )
+                  && !( source < (ULONG) buffer_end
+                        && source + (ULONG)(cd->cd_LastOffset >> 32)
+                           >= (ULONG) buffer_start ) )
+                initialize = TRUE;
+              else
+                FinishMixInitialization( &unwritten, buffer_end );
+            }
+#endif
+            processed = AddChannelSamples( audioctrl, cd, samples,
+                                           &dstptr, FALSE, initialize );
+            if( initialize )
+              unwritten = dstptr;
             cd->cd_Samples -= processed;
             samplesleft    -= processed;
           }
@@ -901,6 +982,8 @@ Mix( struct Hook*             unused_Hook,
           {
             /* Linear interpol. stuff */
 
+            if( audioctrl->ac.ahiac_Flags & AHIACF_HIFI )
+            {
 	    ULONG lo = (ULONG) (cd->cd_LastOffset >> 32);
 
 	    switch( cd->cd_Type ) {
@@ -932,6 +1015,7 @@ Mix( struct Hook*             unused_Hook,
 		cd->cd_StartPointR = ((LONG*) cd->cd_DataStart)[ lo*2+1 ] >> 16;
 		break;
 	    }
+            }
 
 //	    This old code is totally fucked up ... Why didn't anybody
 //	    complain?!
@@ -1068,6 +1152,7 @@ Mix( struct Hook*             unused_Hook,
         break; // .contchannel
 
       } // while(TRUE)
+      FinishMixInitialization( &unwritten, buffer_end );
 
       cd = cd->cd_Succ;
     } // while(cd)
@@ -1161,6 +1246,16 @@ DoMasterVolume( void *buffer,
 
     vol = audioctrl->ahiac_SetMasterVolume >> 8;
 
+    if( vol == 256 )
+    {
+      while( cnt-- > 0 )
+      {
+        *dst = (ULONG) *dst & 0xfffff000UL;
+        ++dst;
+      }
+      return;
+    }
+
     while(cnt > 0)
     {
       cnt--;
@@ -1180,6 +1275,9 @@ DoMasterVolume( void *buffer,
     WORD *dst = buffer;
 
     vol = audioctrl->ahiac_SetMasterVolume >> 4;
+
+    if( vol == 4096 )
+      return;
 
     while(cnt > 0)
     {
@@ -1280,6 +1378,14 @@ CalcSamples ( Fixed64 Add,
   }
 
   if(len < 0 || Add == 0) return 0; // Error!
+  if(Add == ((Fixed64)1 << 32))
+    return (LONG)((ULONG)(len >> 32) + 1);
+
+  /* Public frequency steps are multiples of 2^-16. Removing that common
+     factor is exact even when len has low fractional bits. Short sounds
+     then need only a 32/32 divide, also supported by the 68060. */
+  if( (Add & 0xffff) == 0 && (Add >> 48) == 0 && (len >> 48) == 0 )
+    return (LONG) ((ULONG) (len >> 16) / (ULONG) (Add >> 16) + 1);
 
   return (LONG) ( len / Add ) + 1;
 }
