@@ -171,11 +171,12 @@ header.o gatestubs.o: %.o: %.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -m68000 -c $< -o $@
 
 ifneq ($(filter 68000 68010,$(M68K_CPU)),)
-# Many 68000 and 68010 machines have 512 KiB. Code that does not mix is
-# built for size there.
+# Many 68000 and 68010 machines have 512 KiB. No hardware for these CPUs
+# plays 32-bit or 7.1 audio, so the device leaves that mixing out, and code
+# that does not mix is built for size.
+override CPPFLAGS += -DAHI_MIX_NO_32BIT_71
 SIZE_OBJECTS	= device.o devcommands.o requester.o debug.o database.o \
-		  modeinfo.o audioctrl.o misc.o effectinit.o \
-		  addroutines_32bit.o addroutines_71.o
+		  modeinfo.o audioctrl.o misc.o effectinit.o
 $(SIZE_OBJECTS): CFLAGS += -Os
 endif
 endif

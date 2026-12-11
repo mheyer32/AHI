@@ -176,15 +176,22 @@ enum MixBackend_t          MixBackend     = MB_NATIVE;
 
 ADDFUNC* AddByteMonoPtr                   = AddByteMono;
 ADDFUNC* AddByteStereoPtr                 = AddByteStereo;
+#ifndef AHI_MIX_NO_32BIT_71
 ADDFUNC* AddByte71Ptr                     = AddByte71;
+#endif
 ADDFUNC* AddBytesMonoPtr                  = AddBytesMono;
 ADDFUNC* AddBytesStereoPtr                = AddBytesStereo;
+#ifndef AHI_MIX_NO_32BIT_71
 ADDFUNC* AddBytes71Ptr                    = AddBytes71;
+#endif
 ADDFUNC* AddWordMonoPtr                   = AddWordMono;
 ADDFUNC* AddWordStereoPtr                 = AddWordStereo;
+#ifndef AHI_MIX_NO_32BIT_71
 ADDFUNC* AddWord71Ptr                     = AddWord71;
+#endif
 ADDFUNC* AddWordsMonoPtr                  = AddWordsMono;
 ADDFUNC* AddWordsStereoPtr                = AddWordsStereo;
+#ifndef AHI_MIX_NO_32BIT_71
 ADDFUNC* AddWords71Ptr                    = AddWords71;
 ADDFUNC* AddLongMonoPtr                   = AddLongMono;
 ADDFUNC* AddLongStereoPtr                 = AddLongStereo;
@@ -195,18 +202,26 @@ ADDFUNC* Add71MonoPtr                     = Add71Mono;
 ADDFUNC* Add71StereoPtr                   = Add71Stereo;
 ADDFUNC* AddLongs71Ptr                    = AddLongs71;
 ADDFUNC* Add7171Ptr                       = Add7171;
+#endif
 
 ADDFUNC* AddByteMonoBPtr                  = AddByteMonoB;
 ADDFUNC* AddByteStereoBPtr                = AddByteStereoB;
+#ifndef AHI_MIX_NO_32BIT_71
 ADDFUNC* AddByte71BPtr                    = AddByte71B;
+#endif
 ADDFUNC* AddBytesMonoBPtr                 = AddBytesMonoB;
 ADDFUNC* AddBytesStereoBPtr               = AddBytesStereoB;
+#ifndef AHI_MIX_NO_32BIT_71
 ADDFUNC* AddBytes71BPtr                   = AddBytes71B;
+#endif
 ADDFUNC* AddWordMonoBPtr                  = AddWordMonoB;
 ADDFUNC* AddWordStereoBPtr                = AddWordStereoB;
+#ifndef AHI_MIX_NO_32BIT_71
 ADDFUNC* AddWord71BPtr                    = AddWord71B;
+#endif
 ADDFUNC* AddWordsMonoBPtr                 = AddWordsMonoB;
 ADDFUNC* AddWordsStereoBPtr               = AddWordsStereoB;
+#ifndef AHI_MIX_NO_32BIT_71
 ADDFUNC* AddWords71BPtr                   = AddWords71B;
 ADDFUNC* AddLongMonoBPtr                  = AddLongMonoB;
 ADDFUNC* AddLongStereoBPtr                = AddLongStereoB;
@@ -217,6 +232,7 @@ ADDFUNC* AddLongs71BPtr                   = AddLongs71B;
 ADDFUNC* Add71MonoBPtr                    = Add71MonoB;
 ADDFUNC* Add71StereoBPtr                  = Add71StereoB;
 ADDFUNC* Add7171BPtr                      = Add7171B;
+#endif
 
 ADDFUNC* AddLofiByteMonoPtr               = AddLofiByteMono;
 ADDFUNC* AddLofiByteStereoPtr             = AddLofiByteStereo;
@@ -226,10 +242,12 @@ ADDFUNC* AddLofiWordMonoPtr               = AddLofiWordMono;
 ADDFUNC* AddLofiWordStereoPtr             = AddLofiWordStereo;
 ADDFUNC* AddLofiWordsMonoPtr              = AddLofiWordsMono;
 ADDFUNC* AddLofiWordsStereoPtr            = AddLofiWordsStereo;
+#ifndef AHI_MIX_NO_32BIT_71
 ADDFUNC* AddLofiLongMonoPtr               = AddLofiLongMono;
 ADDFUNC* AddLofiLongStereoPtr             = AddLofiLongStereo;
 ADDFUNC* AddLofiLongsMonoPtr              = AddLofiLongsMono;
 ADDFUNC* AddLofiLongsStereoPtr            = AddLofiLongsStereo;
+#endif
 ADDFUNC* AddLofiByteMonoBPtr              = AddLofiByteMonoB;
 ADDFUNC* AddLofiByteStereoBPtr            = AddLofiByteStereoB;
 ADDFUNC* AddLofiBytesMonoBPtr             = AddLofiBytesMonoB;
@@ -238,10 +256,12 @@ ADDFUNC* AddLofiWordMonoBPtr              = AddLofiWordMonoB;
 ADDFUNC* AddLofiWordStereoBPtr            = AddLofiWordStereoB;
 ADDFUNC* AddLofiWordsMonoBPtr             = AddLofiWordsMonoB;
 ADDFUNC* AddLofiWordsStereoBPtr           = AddLofiWordsStereoB;
+#ifndef AHI_MIX_NO_32BIT_71
 ADDFUNC* AddLofiLongMonoBPtr              = AddLofiLongMonoB;
 ADDFUNC* AddLofiLongStereoBPtr            = AddLofiLongStereoB;
 ADDFUNC* AddLofiLongsMonoBPtr             = AddLofiLongsMonoB;
 ADDFUNC* AddLofiLongsStereoBPtr           = AddLofiLongsStereoB;
+#endif
 
 /******************************************************************************
 ** Device code ****************************************************************

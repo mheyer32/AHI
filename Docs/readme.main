@@ -34,6 +34,8 @@ DESCRIPTION
 
      Use the build for your processor. On an unaccelerated 68000,
      software mixing may need fewer channels or a lower mixing rate.
+     To save memory, the 68000 build does not play 32-bit or 7.1
+     samples and has no 7.1 output.
 
      Quick overview
      ¯¯¯¯¯¯¯¯¯¯¯¯¯¯

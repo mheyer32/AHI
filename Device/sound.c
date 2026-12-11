@@ -942,6 +942,7 @@ _AHI_LoadSound( UWORD                    sound,
 
       switch(si->ahisi_Type)
       {
+#ifndef AHI_MIX_NO_32BIT_71
         case AHIST_L7_1:
 	  if( (audioctrl->ac.ahiac_Flags & AHIACF_HIFI) == 0 )
 	  {
@@ -953,12 +954,15 @@ _AHI_LoadSound( UWORD                    sound,
 	    // Fall through ...
 	  }
 	  
+#endif
         case AHIST_M8S:
         case AHIST_M16S:
         case AHIST_S8S:
         case AHIST_S16S:
+#ifndef AHI_MIX_NO_32BIT_71
         case AHIST_M32S:
         case AHIST_S32S:
+#endif
           /* AHI_FreeAudio() will deallocate...  */
 
           audioctrl->ahiac_SoundDatas[sound].sd_Type   = si->ahisi_Type;

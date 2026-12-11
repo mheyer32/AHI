@@ -27,5 +27,10 @@ Changes since last release
     * On a 68000 or 68010, the default audio mode is a LoFi mode, as it
       was in version 4. HiFi modes cannot be mixed in real time there.
 
+    * To save memory, the 68000 build leaves out 32-bit and 7.1 samples
+      and 7.1 output, which no hardware for these processors plays.
+      There, AHI_LoadSound() returns AHIE_BADSAMPLETYPE for such samples
+      and AHI_AllocAudio() fails for 7.1 modes.
+
 For a full log of everything that has been updated, see the
 ChangeLog file.
