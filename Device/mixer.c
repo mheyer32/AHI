@@ -947,6 +947,51 @@ struct TableCall
   WORD              words[2];
 };
 
+/* The 16-bit part of TablePrepare(), out of line so that the byte path
+   keeps its gains in registers. */
+static BOOL __attribute__((noinline))
+TablePrepareWords( struct AHIChannelData *cd, LONG left, LONG right,
+                   BOOL initialize, struct TableCall *call )
+{
+#ifdef AHI_MIX_WORD_MULS
+  /* One muls.w per sample. Gains from 0x8000 are multiplied less 0x10000,
+     and the helpers add the sample back; a silent side takes either form.
+     Other gains keep the routine, and Mix() does not initialize through
+     them. */
+  ULONG high = !( WORD_GAIN( left ) && WORD_GAIN( right ) );
+
+  if( !MUL_GAINS( left, right ) )
+    return FALSE;
+  call->words[0] = (WORD) ( (ULONG) left - ( high ? 0x10000UL : 0 ) );
+  call->words[1] = (WORD) ( (ULONG) right - ( high ? 0x10000UL : 0 ) );
+  call->left = &call->words[0];
+  call->right = &call->words[1];
+  call->helper = cd->cd_TableMul[2 * high + ( initialize ? 1 : 0 )];
+#endif
+#ifdef AHI_MIX_LONG_MULS
+  /* One muls.w per sample at gains that fit a WORD, as with most channel
+     counts, and one muls.l by the scales otherwise. */
+  ULONG wide = !( WORD_GAIN( left ) && WORD_GAIN( right ) );
+
+  call->helper = cd->cd_TableMul[2 * wide + ( initialize ? 1 : 0 )];
+  if( wide )
+  {
+    call->gains[0] = left;
+    call->gains[1] = right;
+    call->left = &call->gains[0];
+    call->right = &call->gains[1];
+  }
+  else
+  {
+    call->words[0] = (WORD) left;
+    call->words[1] = (WORD) right;
+    call->left = &call->words[0];
+    call->right = &call->words[1];
+  }
+#endif
+  return TRUE;
+}
+
 /* Prepare the table path for a segment of the channel. FALSE leaves the
    segment to the configured routine: no table path, zero-crossing search,
    a silent channel, or output over the source. Mix() initializes only
@@ -969,44 +1014,7 @@ TablePrepare( struct AHIPrivAudioCtrl *audioctrl, struct AHIChannelData *cd,
   call->channels = left == 0 ? 2 : ( right == 0 ? 1 : 3 );
   call->loop = NULL;
   if( cd->cd_TableWords )
-  {
-#ifdef AHI_MIX_WORD_MULS
-    /* One muls.w per sample. Gains from 0x8000 are multiplied less
-       0x10000, and the helpers add the sample back; a silent side takes
-       either form. Other gains keep the routine, and Mix() does not
-       initialize through them. */
-    ULONG high = !( WORD_GAIN( left ) && WORD_GAIN( right ) );
-
-    if( !MUL_GAINS( left, right ) )
-      return FALSE;
-    call->words[0] = (WORD) ( (ULONG) left - ( high ? 0x10000UL : 0 ) );
-    call->words[1] = (WORD) ( (ULONG) right - ( high ? 0x10000UL : 0 ) );
-    call->left = &call->words[0];
-    call->right = &call->words[1];
-    call->helper = cd->cd_TableMul[2 * high + ( initialize ? 1 : 0 )];
-#endif
-#ifdef AHI_MIX_LONG_MULS
-    /* One muls.w per sample at gains that fit a WORD, as with most
-       channel counts, and one muls.l by the scales otherwise. */
-    ULONG wide = !( WORD_GAIN( left ) && WORD_GAIN( right ) );
-
-    call->helper = cd->cd_TableMul[2 * wide + ( initialize ? 1 : 0 )];
-    if( wide )
-    {
-      call->gains[0] = left;
-      call->gains[1] = right;
-      call->left = &call->gains[0];
-      call->right = &call->gains[1];
-    }
-    else
-    {
-      call->words[0] = (WORD) left;
-      call->words[1] = (WORD) right;
-      call->left = &call->words[0];
-      call->right = &call->words[1];
-    }
-#endif
-  }
+    return TablePrepareWords( cd, left, right, initialize, call );
   else
   {
     /* A different channel can evict either reference between segments. */
@@ -1026,7 +1034,7 @@ TablePrepare( struct AHIPrivAudioCtrl *audioctrl, struct AHIChannelData *cd,
   return TRUE;
 }
 
-static LONG
+static __inline__ LONG __attribute__((always_inline))
 TableInvoke( struct AHIChannelData *cd, const struct TableCall *call,
              LONG samples, void **dst )
 {
@@ -1130,36 +1138,47 @@ FinishMixInitialization( UBYTE **unwritten, UBYTE *end )
   }
 }
 
-/* CalcSamples() for the sound that follows an end of sound. A looping
-   sound starts again less than one step past its first frame, with the
-   same step and length: the count from offset zero, kept with the
-   remainder of that division, answers without dividing again. */
-static LONG
-NextSamples( struct AHIChannelData *cd )
+/* NextSamples() without its count at hand: counts the sound from offset
+   zero and keeps that count when the offset is below one step. */
+static LONG __attribute__((noinline))
+NextSamplesCount( struct AHIChannelData *cd )
 {
   if( !( cd->cd_Type & AHIST_BW )
       && cd->cd_Offset >= 0 && cd->cd_Offset < cd->cd_Add )
   {
-    if( cd->cd_LoopAdd != cd->cd_Add
-        || cd->cd_LoopLastOffset != cd->cd_LastOffset )
-    {
-      LONG samples = CalcSamples( cd->cd_Add, cd->cd_Type,
-                                  cd->cd_LastOffset, 0 );
+    LONG samples = CalcSamples( cd->cd_Add, cd->cd_Type,
+                                cd->cd_LastOffset, 0 );
 
-      if( samples <= 0 )
-        return CalcSamples( cd->cd_Add, cd->cd_Type,
-                            cd->cd_LastOffset, cd->cd_Offset );
+    if( samples > 0 )
+    {
       cd->cd_LoopAdd        = cd->cd_Add;
       cd->cd_LoopLastOffset = cd->cd_LastOffset;
       cd->cd_LoopSamples    = samples;
       cd->cd_LoopRemainder  = cd->cd_LastOffset
                               - (Fixed64) ( samples - 1 ) * cd->cd_Add;
+      return samples - ( cd->cd_Offset > cd->cd_LoopRemainder );
     }
-    /* An offset past the remainder ends one frame earlier. */
-    return cd->cd_LoopSamples - ( cd->cd_Offset > cd->cd_LoopRemainder );
   }
   return CalcSamples( cd->cd_Add, cd->cd_Type, cd->cd_LastOffset,
                       cd->cd_Offset );
+}
+
+/* CalcSamples() for the sound that follows an end of sound. A looping
+   sound starts again less than one step past its first frame, with the
+   same step and length: the count from offset zero, kept with the
+   remainder of that division, answers without dividing again. */
+static __inline__ LONG __attribute__((always_inline))
+NextSamples( struct AHIChannelData *cd )
+{
+  if( !( cd->cd_Type & AHIST_BW )
+      && cd->cd_Offset >= 0 && cd->cd_Offset < cd->cd_Add
+      && cd->cd_LoopAdd == cd->cd_Add
+      && cd->cd_LoopLastOffset == cd->cd_LastOffset )
+  {
+    /* An offset past the remainder ends one frame earlier. */
+    return cd->cd_LoopSamples - ( cd->cd_Offset > cd->cd_LoopRemainder );
+  }
+  return NextSamplesCount( cd );
 }
 
 #if defined(__mc68000__)
