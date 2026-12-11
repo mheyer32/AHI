@@ -38,6 +38,7 @@
 #include "header.h"
 #include "misc.h"
 #include "mixer.h"
+#include "mixertimer.h"
 #include "modeinfo.h"
 #include "requester.h"
 #include "sound.h"
@@ -625,5 +626,10 @@ const struct
   {0x4CDF, 0x0303},
   0x4E75
 };
+
+#if defined(__GNUC__) && defined(__mc68000__) && !defined(__AROS__)
+/* Native PreTimer returns FALSE; PostTimer enters at the shared RTS. */
+const UWORD NoTimer[2] __attribute__ ((aligned (4))) = { 0x7000, 0x4E75 };
+#endif
 
 #endif /* defined( __AROS__ ) / defined( __AMIGAOS4__ ) */

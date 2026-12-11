@@ -1,6 +1,18 @@
 
 Changes since last release
 ¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯
+    * Faster LoFi mixing of 8-bit and 16-bit samples, without reducing
+      volume precision: stereo modes on every CPU, with code for the
+      68040 and 68060, and on the 68000 and 68010 mono modes as well.
+      Short looping sounds repeat with less overhead, also when their
+      volume or frequency changes immediately on every player call.
+      Unity master volume avoids unnecessary scaling.
+
+    * A disabled CPU limit no longer reads the timer in every mixing
+      interrupt.
+
+    * Corrected buffer advancement after silent LoFi segments.
+
     * Anti-click mixing routines, which makes AHI search for a
       zero-crossing before playing a new note
 
