@@ -31,7 +31,7 @@
 /*
     Variables
 */
-struct FC_String ahiprefs_Strings[75] = {
+struct FC_String ahiprefs_Strings[77] = {
     { (STRPTR) "\000Project", 0 },
     { (STRPTR) "O\000Open...", 1 },
     { (STRPTR) "A\000Save As...", 2 },
@@ -106,7 +106,9 @@ struct FC_String ahiprefs_Strings[75] = {
     { (STRPTR) "%ld", 71 },
     { (STRPTR) "%+4.1f dB", 72 },
     { (STRPTR) "%ld ms", 73 },
-    { (STRPTR) "%ld%%", 74 }
+    { (STRPTR) "%ld%%", 74 },
+    { (STRPTR) "This editor needs the ReAction classes of AmigaOS 3.2,\n3.5 or 3.9, or ClassAct 2. Install them, or use the\nMUI editor (AHI_MUI in the AHI archive) instead.", 75 },
+    { (STRPTR) "This editor needs MUI 3.8 or newer. Install MUI, or use\nthe ReAction editor (AHI_ReAction in the AHI archive)\ninstead.", 76 }
 };
 
 STATIC struct Catalog *ahiprefsCatalog = NULL;
@@ -145,7 +147,7 @@ VOID OpenahiprefsCatalog(VOID)
 	    struct FC_String *fc;
 	    int i;
 
-	    for (i = 0, fc = ahiprefs_Strings;  i < 75;  i++, fc++) {
+	    for (i = 0, fc = ahiprefs_Strings;  i < 77;  i++, fc++) {
 		 fc->msg = GetCatalogStr(ahiprefsCatalog, fc->id, (STRPTR) fc->msg);
 	    }
 	}
@@ -246,7 +248,7 @@ VOID InitahiprefsCatalog(STRPTR language)
 				    bytesRemaining -= 8 + (skipSize << 2);
 				    ptr += skipSize;
 
-				    for (i = 0, fc = ahiprefs_Strings;  i < 75;  i++, fc++) {
+				    for (i = 0, fc = ahiprefs_Strings;  i < 77;  i++, fc++) {
 					if (fc->id == id) {
 					    fc->msg = sptr;
 					}

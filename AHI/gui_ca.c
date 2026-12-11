@@ -840,8 +840,8 @@ BOOL BuildGUI(char *screenname) {
   for(i = 0; i < (int) CLASS_COUNT; i++) {
     *ClassLibraries[i].base = OpenLibrary(ClassLibraries[i].name, CLASS_VERSION);
     if(*ClassLibraries[i].base == NULL) {
-      Printf((char *) msgTextNoOpen, (ULONG) ClassLibraries[i].name, CLASS_VERSION);
-      Printf("\n");
+      ErrorMessage(msgTextNeedReAction, msgTextNoOpen,
+                   ClassLibraries[i].name, CLASS_VERSION);
       return FALSE;
     }
   }
@@ -892,16 +892,14 @@ BOOL BuildGUI(char *screenname) {
   if(unitlist == NULL || modelist == NULL || infolist == NULL ||
      pagelist == NULL || debuglist == NULL || echolist == NULL ||
      surroundlist == NULL || clipMVlist == NULL || scalelist == NULL) {
-    Printf((char *) msgTextNoWindow);
-    Printf("\n");
+    ErrorMessage(NULL, msgTextNoWindow);
     return FALSE;
   }
 
   screen = LockPubScreen(screenname);
 
   if(screen == NULL) {
-    Printf((char *) msgTextNoWindow);
-    Printf("\n");
+    ErrorMessage(NULL, msgTextNoWindow);
     return FALSE;
   }
 
@@ -912,8 +910,7 @@ BOOL BuildGUI(char *screenname) {
   if(vi == NULL || Menu == NULL ||
      !LayoutMenus(Menu, vi, GTMN_NewLookMenus, TRUE, TAG_DONE)) {
     UnlockPubScreen(NULL, screen);
-    Printf((char *) msgTextNoWindow);
-    Printf("\n");
+    ErrorMessage(NULL, msgTextNoWindow);
     return FALSE;
   }
 
@@ -1134,8 +1131,7 @@ BOOL BuildGUI(char *screenname) {
 
   if (ar[ACTID_PAGE] == NULL || AppPort == NULL || AppIcon == NULL) {
     UnlockPubScreen(NULL, screen);
-    Printf((char *) msgTextNoWindow);
-    Printf("\n");
+    ErrorMessage(NULL, msgTextNoWindow);
     return FALSE;
   }
 
@@ -1224,8 +1220,7 @@ BOOL BuildGUI(char *screenname) {
   UnlockPubScreen(NULL, screen);
 
   if(Window == NULL) {
-    Printf((char *) msgTextNoWindow);
-    Printf("\n");
+    ErrorMessage(NULL, msgTextNoWindow);
     return FALSE;
   }
 
@@ -1243,8 +1238,7 @@ BOOL BuildGUI(char *screenname) {
   EndObject;
 
   if((openreq == NULL) || (savereq == NULL)) {
-    Printf((char *) msgTextNoFileRequester);
-    Printf("\n");
+    ErrorMessage(NULL, msgTextNoFileRequester);
     return FALSE;
   }
 

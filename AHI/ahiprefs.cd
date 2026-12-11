@@ -270,3 +270,9 @@ msgACTimeFmt (//)
 msgPercentFmt (//)
 %ld%%
 ;
+msgTextNeedReAction (//)
+This editor needs the ReAction classes of AmigaOS 3.2,\n3.5 or 3.9, or ClassAct 2. Install them, or use the\nMUI editor (AHI_MUI in the AHI archive) instead.
+;
+msgTextNeedMUI (//)
+This editor needs MUI 3.8 or newer. Install MUI, or use\nthe ReAction editor (AHI_ReAction in the AHI archive)\ninstead.
+;
