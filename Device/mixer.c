@@ -321,6 +321,7 @@ SelectAddRoutine ( Fixed     VolumeLeft,
               *AddRoutine = AddWordsMonoPtr;
             break;
 
+#ifndef AHI_MIX_NO_32BIT_71
           case AHIST_M32S:
           case AHIST_BW|AHIST_M32S:
             *ScaleLeft  = VolumeLeft + VolumeRight;
@@ -350,6 +351,7 @@ SelectAddRoutine ( Fixed     VolumeLeft,
             else
               *AddRoutine = Add71MonoPtr;
             break;
+#endif
 
           default:
             *ScaleLeft  = 0;
@@ -405,6 +407,7 @@ SelectAddRoutine ( Fixed     VolumeLeft,
               *AddRoutine = AddWordsStereoPtr;
             break;
 
+#ifndef AHI_MIX_NO_32BIT_71
           case AHIST_M32S:
           case AHIST_BW|AHIST_M32S:
             *ScaleLeft  = VolumeLeft;
@@ -434,6 +437,7 @@ SelectAddRoutine ( Fixed     VolumeLeft,
             else
               *AddRoutine = Add71StereoPtr;
             break;
+#endif
 
           default:
             *ScaleLeft  = 0;
@@ -443,6 +447,7 @@ SelectAddRoutine ( Fixed     VolumeLeft,
         }
         break;
 
+#ifndef AHI_MIX_NO_32BIT_71
       case AHIST_L7_1:
 
         // ...and then the source format.
@@ -527,6 +532,7 @@ SelectAddRoutine ( Fixed     VolumeLeft,
         }
         break;
 	
+#endif
       default:
         *ScaleLeft  = 0;
         *ScaleRight = 0;
@@ -588,6 +594,7 @@ SelectAddRoutine ( Fixed     VolumeLeft,
               *AddRoutine = AddLofiWordsMonoPtr;
             break;
 
+#ifndef AHI_MIX_NO_32BIT_71
           case AHIST_M32S:
           case AHIST_BW|AHIST_M32S:
             *ScaleLeft  = VolumeLeft + VolumeRight;
@@ -607,6 +614,7 @@ SelectAddRoutine ( Fixed     VolumeLeft,
             else
               *AddRoutine = AddLofiLongsMonoPtr;
             break;
+#endif
 
           default:
             *ScaleLeft  = 0;
@@ -662,6 +670,7 @@ SelectAddRoutine ( Fixed     VolumeLeft,
               *AddRoutine = AddLofiWordsStereoPtr;
             break;
 
+#ifndef AHI_MIX_NO_32BIT_71
           case AHIST_M32S:
           case AHIST_BW|AHIST_M32S:
             *ScaleLeft  = VolumeLeft;
@@ -681,6 +690,7 @@ SelectAddRoutine ( Fixed     VolumeLeft,
             else
               *AddRoutine = AddLofiLongsStereoPtr;
             break;
+#endif
 
           default:
             *ScaleLeft  = 0;

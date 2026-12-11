@@ -5669,6 +5669,7 @@ printf "%s\n" "#define AC_APPLE_UNIVERSAL_BUILD 1" >>confdefs.h
 
 
 ac_config_files="$ac_config_files Makefile AHI/Makefile AHI-Handler/Makefile AddAudioModes/Makefile Device/Makefile Docs/Makefile Drivers/Makefile Drivers/ac97/Makefile Drivers/AROS/Makefile Drivers/Common/Makefile.common Drivers/Device/Makefile Drivers/EMU10kx/Makefile Drivers/Filesave/Makefile Drivers/Void/Makefile Examples/Makefile Examples/Device/PlayTest/Makefile Examples/Extras/CloneAudioModes/Makefile Examples/Low-level/BetterAudioID/Makefile Examples/Low-level/MaxPlaySamples/Makefile Examples/Low-level/PlaySineEverywhere/Makefile Examples/Low-level/Test-7.1/Makefile Examples/Low-level/ScanAudioModes/Makefile Include/Makefile"
+ac_config_files="$ac_config_files Drivers/Paula/Makefile"
 
 ac_config_commands="$ac_config_commands default"
 
@@ -6376,6 +6377,7 @@ do
     "Drivers/Device/Makefile") CONFIG_FILES="$CONFIG_FILES Drivers/Device/Makefile" ;;
     "Drivers/EMU10kx/Makefile") CONFIG_FILES="$CONFIG_FILES Drivers/EMU10kx/Makefile" ;;
     "Drivers/Filesave/Makefile") CONFIG_FILES="$CONFIG_FILES Drivers/Filesave/Makefile" ;;
+    "Drivers/Paula/Makefile") CONFIG_FILES="$CONFIG_FILES Drivers/Paula/Makefile" ;;
     "Drivers/Void/Makefile") CONFIG_FILES="$CONFIG_FILES Drivers/Void/Makefile" ;;
     "Examples/Makefile") CONFIG_FILES="$CONFIG_FILES Examples/Makefile" ;;
     "Examples/Device/PlayTest/Makefile") CONFIG_FILES="$CONFIG_FILES Examples/Device/PlayTest/Makefile" ;;

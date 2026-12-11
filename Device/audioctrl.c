@@ -575,9 +575,14 @@ _AHI_AllocAudioA( struct TagItem* tags,
         audioctrl->ac.ahiac_BuffType=AHIST_S32S;
         break;
       case (AHIACF_STEREO | AHIACF_HIFI | AHIACF_MULTICHANNEL):
+#ifdef AHI_MIX_NO_32BIT_71
+        /* This build does not mix 7.1. */
+        goto error;
+#else
         audioctrl->ac.ahiac_Flags |= AHIACF_CLIPPING;
         audioctrl->ac.ahiac_BuffType=AHIST_L7_1;
         break;
+#endif
       default:
         Alert(AT_Recovery|AG_BadParm);
         goto error;

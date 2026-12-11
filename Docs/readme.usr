@@ -5,9 +5,9 @@ Type:     	hard/drivr
 Version:	AHIVERSION
 Architecture:	AHIARCH
 
-This archive contains the binary distribution of AHI,
-everything you need to use programs that require AHI,
-and documentation in AmigaGuide® format.
+This archive contains the AHI device, preferences program, selected
+drivers and documentation in AmigaGuide® format. A matching hardware
+driver and audio mode file are also needed for playback.
 
 Missing files
 ¯¯¯¯¯¯¯¯¯¯¯¯¯
@@ -25,12 +25,18 @@ missing files from the m68k-amigaos archive instead.
 
 Installation
 ¯¯¯¯¯¯¯¯¯¯¯¯
-AHI version 4 used to have a nice installer script. If you would like
-to contribute one for AHI version 6, I'm sure lots of people would be
-very grateful!
+There is no installer script for this release. Do not copy the whole
+archive over SYS: or run an installer from an older AHI release.
 
-Manual installation is easy. Here is a list of files in the archive
-and where they are supposed to be copied:
+Before upgrading, quit audio programs and back up the files you will
+replace, including DEVS:ahi.device, SYS:Prefs/AHI, DEVS:AHI and
+DEVS:AudioModes. Also back up ENV:Sys/ahi.prefs and
+ENVARC:Sys/ahi.prefs if present. Keep the backup outside these drawers.
+Do not delete or replace saved preferences as part of the file copy.
+
+Copy only the files needed for your system to the destinations below.
+Use the ahi.device build appropriate for your CPU; install a selected
+CPU-specific variant as DEVS:ahi.device, not under its archive suffix.
 
 User/C/AddAudioModes                    C:AddAudioModes
 User/Catalogs/<lang>/ahi.catalog        LOCALE:Catalogs/<lang>/ahi.catalog
@@ -54,6 +60,19 @@ User/Prefs/AHI                          SYS:Prefs/AHI
 User/Prefs/AHI.info                     SYS:Prefs/AHI.info
 User/Prefs/AHI.MWB.info                 SYS:Prefs/AHI.info
 
-As you can see, it's basically just a straight copy to your SYS: or
-MOSSYS: partition. The exceptions are the MagicWB ("MWB") icons and
-the help file, which should be renamed to ahi.guide.
+Choose either the standard or MagicWB ("MWB") icon, not both. Rename the
+chosen icon to the destination name above, and ahiusr.guide to ahi.guide.
+Install only the hardware drivers you need and their matching mode files.
+Do not overwrite a newer driver or its modes with files from an older
+archive. Driver version numbers are independent of the AHI release.
+
+For Paula, install paula.audio as DEVS:AHI/paula.audio and the matching
+PAULA mode file as DEVS:AudioModes/PAULA only if you do not already
+have a newer working pair. Keep any existing calibration settings.
+Do not copy ahi.device or the preferences program from an older AHI
+archive over this release just to obtain a hardware driver.
+
+Reboot after replacing ahi.device or a driver so no old copy remains in
+memory. Open SYS:Prefs/AHI, check that the expected modes are listed,
+and test playback before saving changes. If an upgrade fails, restore
+the backed-up files and preferences, then reboot again.

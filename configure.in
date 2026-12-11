@@ -207,6 +207,7 @@ AC_OUTPUT(Makefile
           Drivers/Device/Makefile
           Drivers/EMU10kx/Makefile
           Drivers/Filesave/Makefile
+          Drivers/Paula/Makefile
           Drivers/Void/Makefile
 	  Examples/Makefile
 	  Examples/Device/PlayTest/Makefile
