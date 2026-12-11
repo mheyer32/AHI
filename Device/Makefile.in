@@ -169,6 +169,15 @@ ifeq ($(host_cpu),m68k)
 # The resident entry and its gateway must reach the CPU check on a 68000.
 header.o gatestubs.o: %.o: %.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -m68000 -c $< -o $@
+
+ifneq ($(filter 68000 68010,$(M68K_CPU)),)
+# Many 68000 and 68010 machines have 512 KiB. Code that does not mix is
+# built for size there.
+SIZE_OBJECTS	= device.o devcommands.o requester.o debug.o database.o \
+		  modeinfo.o audioctrl.o misc.o effectinit.o \
+		  addroutines_32bit.o addroutines_71.o
+$(SIZE_OBJECTS): CFLAGS += -Os
+endif
 endif
 
 $(EXECUTABLE):		$(OBJECTS) libaddroutines.a
