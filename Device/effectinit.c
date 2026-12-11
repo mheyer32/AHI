@@ -89,6 +89,7 @@ update_MasterVolume ( struct AHIPrivAudioCtrl *audioctrl )
       i > 0;
       i--, cd++)
   {
+    ++cd->cd_Changes;
     SelectAddRoutine(cd->cd_VolumeLeft, cd->cd_VolumeRight, cd->cd_Type, audioctrl,
                      &cd->cd_ScaleLeft, &cd->cd_ScaleRight, (ADDFUNC**) &cd->cd_AddRoutine);
     SelectAddRoutine(cd->cd_NextVolumeLeft, cd->cd_NextVolumeRight, cd->cd_NextType, audioctrl,

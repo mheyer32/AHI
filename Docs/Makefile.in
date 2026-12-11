@@ -21,6 +21,9 @@ USRDOCDIR	= ${USRDIR}/Docs
 
 host_alias	= @host_alias@
 
+# The Architecture: field of the Aminet readmes.
+AHIARCH		= $(host_alias)
+
 INSTALL		= @INSTALL@
 INSTALL_DATA	= @INSTALL_DATA@
 ROBODOC		= @ROBODOC@
@@ -29,18 +32,31 @@ VPATH		= @srcdir@
 
 MAKEINFO	= @MAKEINFO@
 MAKEGUIDE	= @MAKEGUIDE@
+TEXI2PDF	= @TEXI2PDF@
+
+# An AmigaGuide file must exist and start with @database.
+CHECK_GUIDE	= @test "`head -c 9 $@ 2>/dev/null`" = "@database" || \
+		  { echo "$@: no AmigaGuide file was produced" >&2; $(RM) $@; exit 1; }
 
 #
 # Files
 ########################################
 #ahidev.dvi ahidev.ps
-#ahidev.dvi ahidev.ps
-TARGET_DEVDOCS	= ahidev.guide ahidev.pdf ahidev.html \
+TARGET_DEVDOCS	= ahidev.guide \
 		  ahi.doc ahi.guide ahi.html \
 		  ahi_sub.doc ahi_sub.guide ahi_sub.html
 #ahiusr.dvi ahiusr.ps
-#ahiusr.dvi ahiusr.ps
-TARGET_USRDOCS	= ahiusr.guide  ahiusr.pdf ahiusr.html
+TARGET_USRDOCS	= ahiusr.guide
+
+ifneq ($(strip $(MAKEINFO)),)
+TARGET_DEVDOCS	+= ahidev.html
+TARGET_USRDOCS	+= ahiusr.html
+endif
+
+ifneq ($(strip $(TEXI2PDF)),)
+TARGET_DEVDOCS	+= ahidev.pdf
+TARGET_USRDOCS	+= ahiusr.pdf
+endif
 
 TARGETS		= ahidev.readme ahiusr.readme \
 		  $(TARGET_DEVDOCS) $(TARGET_USRDOCS)
@@ -54,7 +70,8 @@ TARGETS		= ahidev.readme ahiusr.readme \
 all:		$(TARGETS)
 
 clean:
-	$(RM) $(TARGETS) ahidev.ver ahiusr.ver device.all-c \
+	$(RM) -r $(TARGETS) ahidev.ver ahiusr.ver device.all-c \
+	      ahidev.html ahiusr.html ahidev.pdf ahiusr.pdf *.mkguide \
 	      ahidev.texinfo-exp ahiusr.texinfo-exp tmp-iso.sty\
 	      *.cps *.fns *.tps *.vrs *.ky *.pg *.log *.aux *.cp *.fn *.vr *.tp *.toc
 
@@ -74,10 +91,10 @@ bindist:	$(TARGETS)
 	$(INSTALL_DATA) ahiusr.readme $(DISTDIR)
 	$(INSTALL_DATA) $(srcdir)/ahiusr.readme.info $(DISTDIR)
 	for i in $(TARGET_DEVDOCS); do \
-	  $(INSTALL_DATA) $$i $(DEVDOCDIR); \
+	  $(INSTALL_DATA) $$i $(DEVDOCDIR) || exit 1; \
 	done
 	for i in $(TARGET_USRDOCS); do \
-	  $(INSTALL_DATA) $$i $(USRDOCDIR); \
+	  $(INSTALL_DATA) $$i $(USRDOCDIR) || exit 1; \
 	done
 
 changes:
@@ -103,19 +120,26 @@ tmp-iso.sty:	iso.sty
 ahidev.readme:	readme.dev readme.changes readme.main \
 		$(top_srcdir)/version.ver $(top_srcdir)/version.rev
 	ver="`cat $(top_srcdir)/version.ver`.`cat $(top_srcdir)/version.rev`" &&\
-	cat $(srcdir)/readme.dev $(srcdir)/readme.changes $(srcdir)/readme.main | sed -e "s/AHIVERSION/$$ver/" | sed -e "s/AHIARCH/$(host_alias)/" > $@
+	cat $(srcdir)/readme.dev $(srcdir)/readme.changes $(srcdir)/readme.main | sed -e "s/AHIVERSION/$$ver/" -e "s|AHIARCH|$(AHIARCH)|" > $@
 
-ahiusr.readme:	readme.usr readme.changes readme.main $(top_srcdir)/version.rev
+ahiusr.readme:	readme.usr readme.changes readme.main \
+		$(top_srcdir)/version.ver $(top_srcdir)/version.rev
 	ver="`cat $(top_srcdir)/version.ver`.`cat $(top_srcdir)/version.rev`" &&\
-	cat $(srcdir)/readme.usr $(srcdir)/readme.changes $(srcdir)/readme.main | sed -e "s/AHIVERSION/$$ver/" | sed -e "s/AHIARCH/$(host_alias)/"  > $@
+	cat $(srcdir)/readme.usr $(srcdir)/readme.changes $(srcdir)/readme.main | sed -e "s/AHIVERSION/$$ver/" -e "s|AHIARCH|$(AHIARCH)|" > $@
 
 
 # AmigaGuide® files
-ahidev.guide:	ahidev.texinfo ahidev.ver
-	- ${MAKEGUIDE}  --amiga --output ahidev.guide $<
-
-ahiusr.guide:	ahiusr.texinfo ahiusr.ver
-	- ${MAKEGUIDE} --amiga --output ahiusr.guide $<
+# mkguide names its input and output files inside the guide, so it runs on a
+# copy in a scratch directory to keep build paths out. It exits non-zero on
+# Texinfo it does not know (such as @detailmenu) but still writes the guide;
+# only a missing guide fails.
+ahidev.guide ahiusr.guide: %.guide: %.texinfo %.ver
+	$(RM) -r $@ $*.mkguide
+	mkdir $*.mkguide && cp $< $*.ver $*.mkguide/
+	cd $*.mkguide && $(MAKEGUIDE) --amiga --output $@ $*.texinfo || \
+	  echo "warning: mkguide exited with $$? for $*.texinfo" >&2
+	mv $*.mkguide/$@ $@ 2>/dev/null; $(RM) -r $*.mkguide
+	$(CHECK_GUIDE)
 
 
 # DVI files
@@ -147,11 +171,8 @@ ahiusr.pdf:	ahiusr.texinfo-exp tmp-iso.sty
 
 # HTML files
 
-ahidev.html:	ahidev.texinfo ahidev.ver
-	texi2html -monolithic -verbose $<
-
-ahiusr.html:	ahiusr.texinfo ahiusr.ver
-	texi2html -monolithic -verbose $<
+ahidev.html ahiusr.html: %.html: %.texinfo %.ver
+	$(MAKEINFO) --html --no-split -I . --output=$@ $<
 
 
 # Macro-expanded files
@@ -180,20 +201,22 @@ device.all-c:	$(top_srcdir)/Device/*.c
 	@cat $^ > $@
 
 ahi.doc:	device.all-c
-	- $(ROBODOC) $< $@ TOC SORT
+	$(ROBODOC) $< $@ TOC SORT
 
 ahi.guide:	device.all-c
-	- $(ROBODOC) $< $@ GUIDE SORT
+	$(ROBODOC) $< $@ GUIDE SORT
+	$(CHECK_GUIDE)
 
 ahi.html:	device.all-c
-	- $(ROBODOC) $< $@ HTML SORT
+	$(ROBODOC) $< $@ HTML SORT
 
 
 ahi_sub.doc:	$(top_srcdir)/Drivers/Paula/paula_audio.a
-	- $(ROBODOC) $< $@ TOC SORT
+	$(ROBODOC) $< $@ TOC SORT
 
 ahi_sub.guide:	$(top_srcdir)/Drivers/Paula/paula_audio.a
-	- $(ROBODOC) $< $@ GUIDE SORT
+	$(ROBODOC) $< $@ GUIDE SORT
+	$(CHECK_GUIDE)
 
 ahi_sub.html:	$(top_srcdir)/Drivers/Paula/paula_audio.a
-	- $(ROBODOC) $< $@ HTML SORT
+	$(ROBODOC) $< $@ HTML SORT

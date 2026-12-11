@@ -1,5 +1,5 @@
 
---------------------------------------------------------------------------------
+------------------------------------------------------------------------------
 
 TITLE
 
@@ -22,17 +22,15 @@ DESCRIPTION
      'AHI audio system' or just 'AHI', never 'Audio Hardware
      Interface'! 'AHI' is pronounced 'atchii', as in 'God bless!'.)
 
-     AHI now supports the PowerPC processor. Thanks to the users who
-     donated money and Syscom & Mematex AB who sponsored the hardware,
-     I was finally able you buy a Cyberstorm PPC card. The current
-     version is for MorphOS only, but a WarpUp version will hopefully
-     follow later.
+     This release is for AmigaOS 3.0 to 3.2. It has one build of
+     ahi.device and paula.audio for the 68000 and 68010, and one for
+     the 68020, 68030, 68040 and 68060. The installer script picks the
+     build for your processor.
 
-     Version AHIVERSION supports 68020, 68030, 68040 and 68060 from
-     the m68k family and 603 and 604 from the PowerPC family.
-
-     Staring with version 6, the 68000 processor is no longer supported.
-     68000 owners should use version 4 instead.
+     On an unaccelerated 68000,
+     software mixing may need fewer channels or a lower mixing rate.
+     To save memory, the 68000 build does not play 32-bit or 7.1
+     samples and has no 7.1 output.
 
      Quick overview
      ¯¯¯¯¯¯¯¯¯¯¯¯¯¯
@@ -45,7 +43,9 @@ DESCRIPTION
      on-board DSP, for example, to maximize performance and sound quality.
      For sound cards with own DSP but little or no memory, it is possible
      to use the main CPU to mix channels and do the post-processing
-     with the DSP. Available today are drivers for
+     with the DSP. This archive has the Paula, file save and void
+     drivers. Drivers for other hardware are released separately.
+     Drivers exist for
 
      · Aura (sampler only)
      · Clarity (sampler only)
@@ -61,20 +61,23 @@ DESCRIPTION
      · 8SVX (mono) and AIFF/AIFC (mono & stereo) sample render
      · ...and more.
 
-     * Fast, powerful mixing routines (yeah, right... haha)
+     * Software mixing
 
-     The device's mixing routines mix 8- or 16-bit signed samples, both
-     mono and stereo, located in Fast-RAM and outputs 32-bit mono or stereo
-     (with stereo panning if desired) data, using any number of channels
-     (as long as 'any' means less than 128...).  Tables are no longer
-     used, which might affect performace slightly. Instead, version 6
-     forcuses slightly more on the quality of the sound.
+     The device mixes signed 8-, 16- and 32-bit samples from multiple
+     channels, with stereo panning. LoFi modes use 16-bit output.
+     HiFi modes use linear interpolation and 32-bit output.
+
+     8-bit samples use lookup tables for LoFi stereo mixing without
+     reducing volume precision, and 16-bit samples one multiplication
+     per sample. On the 68000 and 68010, LoFi mono modes do as well.
+     The optional cache uses about 1 KiB per channel. If memory is
+     short, mixing continues without it.
      
      * Support for non-realtime mixing
 
      By providing a timing feature, it is possible to create high-
      quality output even if the processing power is lacking, by saving
-     the output to disk, for example as an IFF AIFF or 8SXV file.
+     the output to disk, for example as an IFF AIFF or 8SVX file.
      There are so-called HiFi mixing routines that can be used, which
      use linear interpolation and gives 32 bit output.
 
@@ -105,18 +108,20 @@ DESCRIPTION
 
 SPECIAL REQUIREMENTS
 
-     AmigaOS release 2.
-     MC68020 processor or better.
+     AmigaOS 3.0 or later.
+     MC68000 processor or better, with the matching build.
+     MUI 3.8 or later, or ReAction (OS 3.2, OS 3.5/3.9, ClassAct 2),
+     for the preferences editor.
+     Installer 43.3 or later for the installer script.
 
 AVAILABILITY
 
-     Aminet, for example:
-     http://www.aminet.net/hard/drivr/AHIARCH-ahidev.lha
-     http://www.aminet.net/hard/drivr/AHIARCH-ahiusr.lha
-     http://www.aminet.net/hard/drivr/ahisrc.tar.gz
+     Aminet:
+     http://aminet.net/driver/audio/ahiusr-AHIVERSION-m68k.lha
+     http://aminet.net/driver/audio/ahidev-AHIVERSION-m68k.lha
 
-     WWW:
-     http://www.lysator.liu.se/ahi/
+     Source code:
+     https://github.com/mheyer32/AHI
 
 PRICE
 

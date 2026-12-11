@@ -1,0 +1,15 @@
+# Build scripts and substitution inputs must keep LF, including on Windows.
+# Leave source encodings (including Latin-1) and binary assets unchanged.
+.gitattributes text eol=lf
+*.sh text eol=lf
+/configure text eol=lf
+/configure.in text eol=lf
+/config.guess text eol=lf
+/config.sub text eol=lf
+/config.h.in text eol=lf
+/install-sh text eol=lf
+Makefile* text eol=lf
+makefile* text eol=lf
+smakefile text eol=lf
+version.* text eol=lf
+/Install/Install[[:space:]]AHI text eol=lf

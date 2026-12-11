@@ -46,7 +46,7 @@ DEVREADME	= $(host_alias)-ahidev-$(VERSION).$(REVISION).readme
 # Targets
 ########################################
 
-.PHONY:		all clean distclean maintainer-clean bindist revup
+.PHONY:		all clean distclean maintainer-clean bindist bindist-tree revup
 
 SUBDIRS		= AHI AddAudioModes Device  Drivers Examples Include Docs
 
@@ -79,7 +79,8 @@ maintainer-clean:
 	      stamp-h stamp-h.in Makefile \
 	      configure config.h.in
 
-bindist:
+# bindist-tree fills $(DISTDIR); bindist then zips it and removes it.
+bindist-tree:
 	$(RM) -r $(DISTDIR)
 	$(INSTALL) -d $(DISTDIR)
 	$(INSTALL_DATA) ${srcdir}/COPYING $(DISTDIR)
@@ -94,19 +95,20 @@ bindist:
 	$(INSTALL_DATA) ${srcdir}/README.TRANSLATIONS $(CATSRCDIR)
 
 	cd Include && $(MAKE) gcc-include
-	for i in $(SUBDIRS); do (cd $$i && $(MAKE) $(MFLAGS) $@) || exit; done
+	for i in $(SUBDIRS); do (cd $$i && $(MAKE) $(MFLAGS) bindist) || exit; done
 
+bindist: bindist-tree
 	-$(RM) $(USRARCHIVE) $(DEVARCHIVE)
 
 	pwd=`pwd` bn=`basename $(DISTDIR)` && \
 	  ( cd $(DISTDIR)/.. && $(ZIP) $${pwd}/$(DEVARCHIVE) \
 	  $${bn}/ahidev* $${bn}/ChangeLog $${bn}/COPYING* $${bn}/Developer )
-	cp $(DISTDIR)/ahidev.readme $(DEVREADME) || true;
+	cp $(DISTDIR)/ahidev.readme $(DEVREADME)
 
 	pwd=`pwd` bn=`basename $(DISTDIR)` && \
 	  ( cd $(DISTDIR)/.. && $(ZIP) $${pwd}/$(USRARCHIVE) \
 	  $${bn}/ahiusr* $${bn}/ChangeLog $${bn}/COPYING* $${bn}/User )
-	cp $(DISTDIR)/ahiusr.readme $(USRREADME) || true;
+	cp $(DISTDIR)/ahiusr.readme $(USRREADME)
 
 	$(RM) -r $(DISTDIR)
 

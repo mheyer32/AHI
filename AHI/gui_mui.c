@@ -132,6 +132,9 @@ enum actionIDs {
 #define EndMenu         { NM_END, NULL, NULL, 0, 0, NULL }
 #define ItCk(t,s,i,f)   { NM_ITEM, t, s, f, 0, (APTR)i }
 
+/* MUI 3.8 is muimaster.library V19; MUIMASTER_VMIN in newer SDKs is 20 */
+#define MUI_VERSION 19
+
 struct Library       *MUIMasterBase  = NULL;
 
 #ifdef __AMIGAOS4__
@@ -543,11 +546,10 @@ BOOL BuildGUI(char *screenname)
 
   UpdateStrings();
 
-  MUIMasterBase = (void *)OpenLibrary("muimaster.library", MUIMASTER_VMIN);
+  MUIMasterBase = (void *)OpenLibrary("muimaster.library", MUI_VERSION);
   if(MUIMasterBase == NULL)
   {
-    Printf((char *) msgTextNoOpen, (ULONG) "muimaster.library", MUIMASTER_VMIN);
-    Printf("\n");
+    ErrorMessage(msgTextNeedMUI, msgTextNoOpen, "muimaster.library", MUI_VERSION);
     return FALSE;
   }
 
@@ -555,8 +557,7 @@ BOOL BuildGUI(char *screenname)
   IMUIMaster = (struct MUIMasterIFace *) GetInterface(MUIMasterBase, "main", 1, NULL);
   if(IMUIMaster == NULL)
   {
-    Printf((char *) msgTextNoOpen, (ULONG) "MUIMaster main interface", 1);
-    Printf("\n");
+    ErrorMessage(NULL, msgTextNoOpen, "MUIMaster main interface", 1);
     CloseLibrary((struct Library*) MUIMasterBase);
     return FALSE;
   }
@@ -766,6 +767,7 @@ BOOL BuildGUI(char *screenname)
     GUINewUnit();
     return TRUE;
   }
+  ErrorMessage(NULL, msgTextNoWindow);
   return FALSE;
 }
 

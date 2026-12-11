@@ -31,7 +31,7 @@ struct FC_String {
     LONG id;
 };
 
-extern struct FC_String ahiprefs_Strings[75];
+extern struct FC_String ahiprefs_Strings[77];
 
 #define msgMenuProject (ahiprefs_Strings[0].msg)
 #define _msgMenuProject (ahiprefs_Strings+0)
@@ -183,5 +183,9 @@ extern struct FC_String ahiprefs_Strings[75];
 #define _msgACTimeFmt (ahiprefs_Strings+73)
 #define msgPercentFmt (ahiprefs_Strings[74].msg)
 #define _msgPercentFmt (ahiprefs_Strings+74)
+#define msgTextNeedReAction (ahiprefs_Strings[75].msg)
+#define _msgTextNeedReAction (ahiprefs_Strings+75)
+#define msgTextNeedMUI (ahiprefs_Strings[76].msg)
+#define _msgTextNeedMUI (ahiprefs_Strings+76)
 
 #endif

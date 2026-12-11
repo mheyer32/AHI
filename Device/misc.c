@@ -31,7 +31,6 @@
 
 #include <proto/exec.h>
 #include <proto/intuition.h>
-#include <proto/timer.h>
 
 #if defined( ENABLE_WARPUP )
 # include <powerpc/powerpc.h>
@@ -43,6 +42,7 @@
 #include "ahi_def.h"
 #include "header.h"
 #include "misc.h"
+#include "mixertimer.h"
 
 /******************************************************************************
 ** Findnode *******************************************************************
@@ -471,37 +471,6 @@ PreTimerFunc( struct Hook*             hook,
   return PreTimer( audioctrl );
 }
 
-BOOL
-PreTimer( struct AHIPrivAudioCtrl* audioctrl )
-{
-  ULONG pretimer_period;  // Clocks between PreTimer calls
-  ULONG mixer_time;       // Clocks spent in mixer
-
-  if( TimerBase == NULL )
-  {
-    return FALSE;
-  }
-
-  mixer_time = (audioctrl->ahiac_Timer.ExitTime.ev_lo -
-		audioctrl->ahiac_Timer.EntryTime.ev_lo);
-
-  pretimer_period = audioctrl->ahiac_Timer.EntryTime.ev_lo;
-
-  ReadEClock( &audioctrl->ahiac_Timer.EntryTime );
-
-  pretimer_period = audioctrl->ahiac_Timer.EntryTime.ev_lo - pretimer_period;
-
-  if( pretimer_period != 0 )
-  {
-    audioctrl->ahiac_UsedCPU = ( mixer_time << 8 ) / pretimer_period;
-
-    return ( audioctrl->ahiac_UsedCPU > audioctrl->ahiac_MaxCPU );
-  }
-  else
-  {
-    return FALSE;
-  }
-}
 
 /******************************************************************************
 ** PostTimer  *****************************************************************
@@ -515,13 +484,3 @@ PostTimerFunc( struct Hook*             hook,
   PostTimer( audioctrl );
 }
 
-void
-PostTimer( struct AHIPrivAudioCtrl* audioctrl )
-{
-  if( TimerBase == NULL )
-  {
-    return;
-  }
-
-  ReadEClock( &audioctrl->ahiac_Timer.ExitTime );
-}

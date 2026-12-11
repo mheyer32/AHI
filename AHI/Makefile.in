@@ -49,7 +49,7 @@ OBJECTS_BGUI	= gui_bgui.o
 OBJECTS_CA	= gui_ca.o ca_support.o
 OBJECTS_MUI	= gui_mui.o
 
-EXECUTABLES	= AHI_MUI # AHI_BGUI AHI_CA
+EXECUTABLES	= AHI_MUI AHI_ReAction
 
 LANGUAGES	= $(notdir $(basename $(wildcard ${srcdir}/translations/*.ct)))
 CATALOGS	= $(addsuffix .catalog, $(LANGUAGES))
@@ -85,12 +85,10 @@ install:	all
 
 bindist:	all
 	$(INSTALL) -d $(PREFSDIR) $(CATDIR) $(CATSRCDIR) $(CATSRCDIR)/ahiprefs
-	$(INSTALL_PROGRAM) AHI_MUI $(PREFSDIR)/AHI
-	$(STRIP) $(PREFSDIR)/AHI
-#	for i in $(EXECUTABLES); do \
-#	  $(INSTALL_PROGRAM) $$i $(PREFSDIR)/$$i; \
-#	  $(STRIP) $(PREFSDIR)/$$i; \
-#	done
+	for i in $(EXECUTABLES); do \
+	  $(INSTALL_PROGRAM) $$i $(PREFSDIR)/$$i; \
+	  $(STRIP) $(PREFSDIR)/$$i; \
+	done
 	$(INSTALL_DATA) ${srcdir}/AHI.info $(PREFSDIR)
 	$(INSTALL_DATA) ${srcdir}/AHI.MWB.info $(PREFSDIR)
 
@@ -136,7 +134,7 @@ Makefile: Makefile.in ../config.status
 AHI_BGUI:	$(OBJECTS) $(OBJECTS_BGUI)
 	$(CC) $(LDFLAGS) $^ $(LIBS) -o $@
 
-AHI_CA:		$(OBJECTS) $(OBJECTS_CA)
+AHI_ReAction:	$(OBJECTS) $(OBJECTS_CA)
 	$(CC) $(LDFLAGS) $^ $(LIBS) -o $@
 
 AHI_MUI:	$(OBJECTS) $(OBJECTS_MUI)

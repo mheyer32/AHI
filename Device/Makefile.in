@@ -72,7 +72,25 @@ OBJECTS		+= elfloader.o warpup.o
 endif
 
 ifeq ($(host_cpu),m68k)
+# GCC defines __mc68000__ for every m68k target. Combined targets such as
+# -m68020-60 define several CPUs; their lowest ISA is the minimum required.
+M68K_CPUS := $(sort $(shell $(CC) $(CPPFLAGS) $(CFLAGS) -dM -E -x c /dev/null | \
+	sed -n 's/^\#define __mc\(680[012346]0\)__ 1$$/\1/p'))
+ifeq ($(strip $(M68K_CPUS)),)
+$(error Cannot determine the m68k compiler target)
+endif
+M68K_CPU := $(firstword $(filter-out 68000,$(M68K_CPUS)) 68000)
+M68K_REQUIRED_ATTN := $(if $(filter 68000,$(M68K_CPU)),0,AFF_$(M68K_CPU))
+override CPPFLAGS += -DAHI_REQUIRED_ATTN=$(M68K_REQUIRED_ATTN)
+
+ifneq ($(filter 68020 68030 68040 68060,$(M68K_CPU)),)
 OBJECTS		+= addroutines_68k.o dspechofuncs_68k.o
+endif
+endif
+
+# The shared cache kernels also run alongside the 68000/010 C add routines.
+ifeq ($(host_cpu),m68k)
+OBJECTS		+= mixertables_68k.o
 endif
 
 #ifeq ($(host_cpu),powerpc)
@@ -125,10 +143,10 @@ bindist:	all
 	$(INSTALL_DATA) ${srcdir}/ahi.cd $(CATSRCDIR)
 	$(INSTALL_DATA) ${srcdir}/ahi.ct $(CATSRCDIR)
 	for i in $(LANGUAGES); do \
-	  $(INSTALL) -d $(CATDIR)/$$i; \
-	  $(INSTALL_DATA) $$i.catalog $(CATDIR)/$$i/ahi.catalog; \
+	  $(INSTALL) -d $(CATDIR)/$$i && \
+	  $(INSTALL_DATA) $$i.catalog $(CATDIR)/$$i/ahi.catalog && \
 	  $(INSTALL_DATA) ${srcdir}/translations/$$i.ct \
-			  $(CATSRCDIR)/ahi/$$i.ct; \
+			  $(CATSRCDIR)/ahi/$$i.ct || exit 1; \
 	done
 
 	$(INSTALL) -d $(DEVSDIR)
@@ -151,6 +169,23 @@ Makefile: Makefile.in ../config.status
 
 %.o:	%.s
 	$(AS) $(ASFLAGS) $< -o $@
+addroutines_68k.o mixertables_68k.o: override ASFLAGS += -I$(srcdir)
+
+ifeq ($(host_cpu),m68k)
+# The resident entry and its gateway must reach the CPU check on a 68000.
+header.o gatestubs.o: %.o: %.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -m68000 -c $< -o $@
+
+ifneq ($(filter 68000 68010,$(M68K_CPU)),)
+# Many 68000 and 68010 machines have 512 KiB. No hardware for these CPUs
+# plays 32-bit or 7.1 audio, so the device leaves that mixing out, and code
+# that does not mix is built for size.
+override CPPFLAGS += -DAHI_MIX_NO_32BIT_71
+SIZE_OBJECTS	= device.o devcommands.o requester.o debug.o database.o \
+		  modeinfo.o audioctrl.o misc.o effectinit.o
+$(SIZE_OBJECTS): CFLAGS += -Os
+endif
+endif
 
 $(EXECUTABLE):		$(OBJECTS) libaddroutines.a
 	$(CC) $(LDFLAGS) $^ $(LIBS) -o $@
@@ -159,6 +194,10 @@ libaddroutines.a:	addroutines_hifi.o addroutines_lofi.o \
 			addroutines_32bit.o addroutines_71.o dspechofuncs.o
 	$(AR) $(ARFLAGS) $@ $^
 	$(RANLIB) $@
+
+# Reconfiguring the CPU must not reuse objects built for a different ISA.
+$(OBJECTS) addroutines_hifi.o addroutines_lofi.o addroutines_32bit.o \
+	addroutines_71.o dspechofuncs.o: Makefile
 
 version.h:	version.rev version.date \
 		$(top_srcdir)/version.ver $(top_srcdir)/version.rev
@@ -186,9 +225,12 @@ $(srcdir)/localize.c:	ahi.cd C_c_AHI.sd
 $(srcdir)/localize.h:	ahi.cd C_c_AHI.sd
 	- $(FLEXCAT) $(srcdir)/ahi.cd $(srcdir)/localize.h=$(srcdir)/C_h_AHI.sd
 
+# FlexCat returns 5 when it only warned, for example about untranslated
+# strings; the catalog is still written. Anything else is an error.
 %.catalog:		translations/%.ct
-	- $(FLEXCAT) WARNCTGAPS NOOPTIM FILL NOAUTODATE \
-		   $(srcdir)/ahi.cd $< CATALOG=$@
+	$(RM) $@
+	$(FLEXCAT) WARNCTGAPS NOOPTIM FILL NOAUTODATE $(srcdir)/ahi.cd $< CATALOG=$@ || test $$? -eq 5
+	@test -s $@ || { echo "$@ was not produced" >&2; exit 1; }
 
 %.ct:
 	- $(FLEXCAT) $(srcdir)/ahi.cd $@ NEWCTFILE=$@
@@ -222,6 +264,7 @@ include Makefile.dep
 
 addroutines_ppc.o:	addroutines_ppc.s
 addroutines_68k.o:	addroutines_68k.s
+addroutines_68k.o mixertables_68k.o: mixertables_68k.i
 dspechofuncs_68k.o:	dspechofuncs_68k.s
 
 $(wildcard $(srcdir)/translations/*.ct) $(srcdir)/ahi.ct:	ahi.cd

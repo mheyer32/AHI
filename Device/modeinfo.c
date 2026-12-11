@@ -22,6 +22,7 @@
 
 #include <exec/memory.h>
 #include <exec/alerts.h>
+#include <exec/execbase.h>
 #include <utility/utility.h>
 #include <utility/tagitem.h>
 #include <proto/exec.h>
@@ -708,7 +709,6 @@ _AHI_BestAudioIDA( struct TagItem* tags,
     { AHIDB_Stereo,     TRUE },
     { AHIDB_MultiChannel, FALSE },
     { AHIDB_Panning,    TRUE },
-    { AHIDB_HiFi,       TRUE  },
     { AHIDB_Realtime,   TRUE  },
     // And we don't care about the rest...
     { TAG_DONE,         0     }
@@ -718,6 +718,13 @@ _AHI_BestAudioIDA( struct TagItem* tags,
   {
     // Give the user's preferred sound card extra points
     { AHIDB_AudioID,    AHIBase->ahib_AudioMode },
+#if defined(__mc68000__)
+    // A 68000 or 68010 cannot mix HiFi modes in real time; version 4
+    // preferred the other modes on every CPU.
+    { AHIDB_HiFi,       ( SysBase->AttnFlags & AFF_68020 ) != 0 },
+#else
+    { AHIDB_HiFi,       TRUE  },
+#endif
     { TAG_MORE,         (ULONG) &const_defdizzy }
   };
 

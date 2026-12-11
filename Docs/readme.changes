@@ -1,6 +1,43 @@
 
 Changes since last release
 ¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯
+    * ahi.device and paula.audio come in two builds again: one for the
+      68000 and 68010, and one for the 68020 to 68060.
+
+    * On a 68000 or 68010, the default audio mode is a LoFi mode, as it
+      was in version 4. HiFi modes cannot be mixed in real time there.
+
+    * To save memory, the 68000 build leaves out 32-bit and 7.1 samples
+      and 7.1 output, which no hardware for these processors plays.
+      There, AHI_LoadSound() returns AHIE_BADSAMPLETYPE for such samples
+      and AHI_AllocAudio() fails for 7.1 modes.
+
+    * Faster LoFi mixing of 8-bit and 16-bit samples, without reducing
+      volume precision: stereo modes on every CPU, with code for the
+      68040 and 68060, and on the 68000 and 68010 mono modes as well.
+      Short looping sounds repeat with less overhead, also when their
+      volume or frequency changes immediately on every player call.
+      Unity master volume avoids unnecessary scaling.
+
+    * A disabled CPU limit no longer reads the timer in every mixing
+      interrupt.
+
+    * Corrected buffer advancement after silent LoFi segments.
+
+    * New installer script, "Install AHI", for Installer 43.3 and 44.
+      It picks the build for the processor, keeps saved settings and
+      newer drivers, and refreshes the audio mode database.
+
+    * The preferences editor also comes with a ReAction user interface,
+      for systems without MUI. The installer installs the MUI or the
+      ReAction editor as SYS:Prefs/AHI.
+
+    * The user guide has a new chapter on installation, the CPU builds
+      and upgrading, and describes the preferences editors and drivers
+      of this release. The installer copies it to HELP:ahi.guide.
+
+Changes in version 6
+¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯
     * Anti-click mixing routines, which makes AHI search for a
       zero-crossing before playing a new note
 
@@ -20,9 +57,6 @@ Changes since last release
       applications to work simultaneously. (Note that this driver
       currently does not work with applications that require less than
       20 ms latency.)
-
-    * The 68000 processor is no longer supported; a 68020 or better is
-      required.
 
 For a full log of everything that has been updated, see the
 ChangeLog file.
