@@ -1,0 +1,551 @@
+; Install AHI
+; Installer script for AHI 6 on classic AmigaOS 3.0-3.2 (68000-68060).
+; Public domain, like the AHI 4 script it replaces.
+;
+; Runs on Installer 43.3 (OS 3.1) and later, so it keeps to that version:
+; procedures take no arguments and read globals, AND/OR get two operands,
+; askoptions shows at most eight choices, and makedir is guarded so the
+; script can run again over an existing installation.
+;
+; Source paths are relative to the AHI drawer of the archive.
+
+(set @app-name "AHI")
+
+(welcome "AHI is the retargetable audio system for AmigaOS. This script installs the AHI device, the Paula, Filesave and Void drivers, a preferences editor, the AUDIO: handler, the user guide and catalogs.")
+
+(if (NOT (exists "User/Devs/ahi.device.020"))
+	(abort "The AHI files were not found. Start Install AHI from the AHI drawer of the archive (or CD to that drawer before you run Installer from a Shell)."))
+
+; --------------------------------------------------------------------
+; Helpers. All take their input from globals.
+
+; Versions come from C:Version, not getversion: Installer 43.3's getversion
+; misreads AHI's version strings ("ahi.device 6.7 (10.01.06) [AHI release
+; 6.0] ..." gives 0, "AddAudioModes 6.3 (...) [AHI release 6.0]" gives 6.0),
+; and copylib compares with it, so copylib cannot be used either.
+; #vf (file) -> #vnum (version * 65536 + revision, 0 if unknown) and
+; #vtext ("6.7", "" if unknown). Version runs in pretend mode too.
+(procedure P_ReadVer
+	(
+		(set #vnum 0 #vtext "")
+		(if (= (exists #vf (noreq)) 1)
+			(
+				(run (cat "Version >ENV:AHIInstallVer \"" #vf "\" FILE") (safe))
+				(set #vs (getenv "AHIInstallVer"))
+				; The last word of "name 6.7\n"
+				(set #i (- (strlen #vs) 1))
+				(while (AND (> #i 0) (<> (substr #vs #i 1) " "))
+					(set #i (- #i 1)))
+				(set #vs (substr #vs (+ #i 1)))
+				(if (= (substr #vs (- (strlen #vs) 1) 1) "\n")
+					(set #vs (substr #vs 0 (- (strlen #vs) 1))))
+				(if (patmatch "[0-9]#[0-9].[0-9]#[0-9]" #vs)
+					(
+						(set #i 0)
+						(while (<> (substr #vs #i 1) ".")
+							(set #i (+ #i 1)))
+						(set #vtext #vs)
+						(set #vnum (+ (* 65536 (+ 0 (substr #vs 0 #i))) (+ 0 (substr #vs (+ #i 1)))))))))))
+
+; #v (version * 65536 + revision) -> #vs ("6.7")
+(procedure P_FmtVer
+	(set #vs ("%ld.%ld" (/ #v 65536) (- #v (* (/ #v 65536) 65536)))))
+
+; Create #mkdir unless it exists.
+; makedir creates no parent drawers, so a missing parent is made first
+; (SYS:Storage on a system without it, for SYS:Storage/DOSDrivers).
+(procedure P_MakeDir
+	(if (NOT (exists #mkdir (noreq)))
+		(
+			(set #mkparent (pathonly #mkdir))
+			(if (AND (<> (fileonly #mkparent) "") (NOT (exists #mkparent (noreq))))
+				(makedir #mkparent
+					(prompt (cat "Creating " #mkparent))
+					(help @makedir-help)))
+			(makedir #mkdir
+				(prompt (cat "Creating " #mkdir))
+				(help @makedir-help)))))
+
+; Copy #src to #dir as #name with version checking. An older package file
+; never replaces a newer installed one (Expert users may force it); an
+; installed file of the same version is replaced, so the selected CPU
+; build is what ends up installed.
+(procedure P_VersionedCopy
+	(
+		(set #dst (tackon #dir #name))
+		(set #vf #src) (P_ReadVer) (set #srcver #vnum #srcvs #vtext)
+		(set #vf #dst) (P_ReadVer) (set #dstver #vnum #dstvs #vtext)
+		(set #replace 1)
+		(if (> #dstver #srcver)
+			(
+				(set #replace 0)
+				(if (= @user-level 2)
+					(set #replace
+						(askchoice
+							(prompt #dst " " #dstvs " is newer than the " #name " " #srcvs " in this archive.")
+							(help "Installer keeps a newer file by default, for example a driver that was updated after this AHI release. Replace it only to go back to the version in this archive.")
+							(choices "Keep the installed file" "Replace it with the older file")
+							(default 0))))))
+		(if (= #replace 0)
+			(
+				(set #kept (cat #kept " " #name))
+				(transcript "Kept " #dst " " #dstvs ", which is newer than " #srcvs " in the archive."))
+			(copyfiles
+				(prompt (cat "Installing " #dst " " #srcvs))
+				(help @copyfiles-help)
+				(source #src)
+				(dest #dir)
+				(newname #name)))))
+
+; Install the driver #drv (file name in DEVS:AHI) and its mode file #mode.
+; Paula has one build per CPU; the other drivers are 68000 code for every CPU.
+; A newer driver that is kept keeps its own mode file too.
+(procedure P_Driver
+	(
+		(set #src (tackon "User/Devs/AHI" (cat #drv #cpuext)))
+		(if (NOT (exists #src))
+			(set #src (tackon "User/Devs/AHI" #drv)))
+		(set #dir "DEVS:AHI" #name #drv)
+		(P_VersionedCopy)
+		(if #replace
+			(copyfiles
+				(prompt (cat "Installing DEVS:AudioModes/" #mode))
+				(help @copyfiles-help)
+				(source (tackon "User/Devs/AudioModes" #mode))
+				(dest "DEVS:AudioModes")))))
+
+; Catalogs: #catalogs holds the chosen languages as "/deutsch/svenska/"
+; ("|" would be a pattern character in patmatch).
+(procedure P_Catalog
+	(
+		(set #mkdir (tackon "LOCALE:Catalogs" #catlang))
+		(P_MakeDir)
+		(copyfiles
+			(prompt (cat "Installing catalogs for " #catlang))
+			(help @copyfiles-help)
+			(source (tackon "User/Catalogs" #catlang))
+			(dest #mkdir)
+			(all))))
+
+; One page of the language list: entries #page .. #page+#pagesize-1 of
+; User/Catalogs. Installer 43.3 shows a checkbox even for an empty choice,
+; so each page offers exactly as many choices as it has languages.
+(procedure P_LangPage
+	(
+		(set #n 0 #cnt 0 #pagedef 0)
+		(set #c1 "" #c2 "" #c3 "" #c4 "" #c5 "" #c6 "" #c7 "" #c8 "")
+		(foreach "User/Catalogs" "#?"
+			(if (> @each-type 0)
+				(
+					(if (AND (>= #n #page) (< #n (+ #page #pagesize)))
+						(
+							(set #k #cnt)
+							(if (= #k 0) (set #c1 @each-name))
+							(if (= #k 1) (set #c2 @each-name))
+							(if (= #k 2) (set #c3 @each-name))
+							(if (= #k 3) (set #c4 @each-name))
+							(if (= #k 4) (set #c5 @each-name))
+							(if (= #k 5) (set #c6 @each-name))
+							(if (= #k 6) (set #c7 @each-name))
+							(if (= #k 7) (set #c8 @each-name))
+							(if (= @each-name #lang)
+								(set #pagedef (BITOR #pagedef (select #k 1 2 4 8 16 32 64 128))))
+							(set #cnt (+ #cnt 1))))
+					(set #n (+ #n 1)))))
+		(set #prompt ("Catalogs to install (list %ld of %ld)" (+ (/ #page #pagesize) 1) #pages))
+		(set #help "Select the languages whose AHI catalogs you want. AHI itself is in English, which needs no catalog. Catalogs go to LOCALE:Catalogs/<language>.")
+		(set #mask 0)
+		(if (= #cnt 1) (set #mask (askoptions (prompt #prompt) (help #help) (choices #c1) (default #pagedef))))
+		(if (= #cnt 2) (set #mask (askoptions (prompt #prompt) (help #help) (choices #c1 #c2) (default #pagedef))))
+		(if (= #cnt 3) (set #mask (askoptions (prompt #prompt) (help #help) (choices #c1 #c2 #c3) (default #pagedef))))
+		(if (= #cnt 4) (set #mask (askoptions (prompt #prompt) (help #help) (choices #c1 #c2 #c3 #c4) (default #pagedef))))
+		(if (= #cnt 5) (set #mask (askoptions (prompt #prompt) (help #help) (choices #c1 #c2 #c3 #c4 #c5) (default #pagedef))))
+		(if (= #cnt 6) (set #mask (askoptions (prompt #prompt) (help #help) (choices #c1 #c2 #c3 #c4 #c5 #c6) (default #pagedef))))
+		(if (= #cnt 7) (set #mask (askoptions (prompt #prompt) (help #help) (choices #c1 #c2 #c3 #c4 #c5 #c6 #c7) (default #pagedef))))
+		(if (= #cnt 8) (set #mask (askoptions (prompt #prompt) (help #help) (choices #c1 #c2 #c3 #c4 #c5 #c6 #c7 #c8) (default #pagedef))))
+		(set #k 0)
+		(while (< #k #cnt)
+			(
+				(if (IN #mask #k)
+					(set #catalogs (cat #catalogs (select #k #c1 #c2 #c3 #c4 #c5 #c6 #c7 #c8) "/")))
+				(set #k (+ #k 1))))))
+
+; --------------------------------------------------------------------
+; What is in the archive and on this system.
+
+(set #vf "User/Devs/ahi.device.020") (P_ReadVer)
+(set #pkgver #vnum #pkgvs #vtext)
+
+; Installer 43.3 answers "68000" and so on. (patmatch "68000|68010" ...)
+; would not work: AmigaDOS alternatives need parentheses.
+(set #cpu (database "cpu"))
+(set #cpu020 1)
+(if (OR (= #cpu "68000") (= #cpu "68010"))
+	(set #cpu020 0))
+
+(set #vf "DEVS:ahi.device") (P_ReadVer)
+(set #olddevvs #vtext)
+
+(set #haveprefs (= (exists "ENVARC:Sys/ahi.prefs" (noreq)) 1))
+
+(set #havemui
+	(OR (exists "MUI:" (noreq))
+		(exists "LIBS:muimaster.library" (noreq))))
+(set #havera
+	(OR (exists "LIBS:window.class" (noreq))
+		(exists "SYS:Classes/window.class" (noreq))))
+(set #srcmui (exists "User/Prefs/AHI_MUI"))
+(set #srcra (exists "User/Prefs/AHI_ReAction"))
+
+(set #lang (getenv "Language"))
+(set #langcat 0)
+(if (AND (<> #lang "") (<> #lang "english"))
+	(if (= (exists (tackon "User/Catalogs" #lang)) 2)
+		(set #langcat 1)))
+
+(if (NOT (exists "DEVS:" (noreq)))
+	(abort "The DEVS: assign is missing, so AHI cannot be installed."))
+(if (NOT (exists "C:" (noreq)))
+	(abort "The C: assign is missing, so AddAudioModes cannot be installed."))
+
+; --------------------------------------------------------------------
+; Questions. Novice users get the defaults.
+
+; Parts
+(set #pt-system 0 #pt-prefs 1 #pt-audio 2 #pt-guide 3 #pt-catalogs 4)
+(set #parts 31)
+(if (NOT (exists "User/Catalogs"))
+	(set #parts 15))
+(if (> @user-level 0)
+	(set #parts
+		(askoptions
+			(prompt "Which parts of AHI should be installed?")
+			(help
+				"System files: ahi.device, the audio drivers, their AudioModes files and AddAudioModes. Every other part needs them.\n\n"
+				"Preferences editor: SYS:Prefs/AHI, to choose the audio mode, volume and other settings for each AHI unit.\n\n"
+				"AUDIO: handler: plays and records sound files with ordinary commands, for example Copy sound.aiff AUDIO:\n\n"
+				"User guide: ahi.guide, the AmigaGuide manual. The preferences editor opens it from its Help menu.\n\n"
+				"Catalogs: translations of AHI's texts. AHI is in English without them.\n\n"
+				@askoptions-help)
+			(choices
+				"System files (device and drivers)"
+				"Preferences editor"
+				"AUDIO: handler"
+				"User guide"
+				"Catalogs (translations)")
+			(default #parts))))
+
+; Drivers
+(set #dr-paula 0 #dr-filesave 1 #dr-void 2)
+(set #drivers 2)
+(if (<> (database "graphics-mem") 0)
+	(set #drivers 3))
+(if (AND (IN #parts #pt-system) (> @user-level 0))
+	(set #drivers
+		(askoptions
+			(prompt "Which AHI drivers should be installed?")
+			(help
+				"Paula: the Amiga's built-in sound.\n\n"
+				"Filesave: writes what programs play to a sound file, and can read sound files as if they were recorded.\n\n"
+				"Void: accepts sound and discards it, for programs that need an AHI mode but no output.\n\n"
+				"Drivers already installed for other sound cards are left alone.\n\n"
+				@askoptions-help)
+			(choices
+				"Paula (built-in Amiga sound)"
+				"Filesave (sound to and from files)"
+				"Void (silent)")
+			(default #drivers))))
+
+; CPU build
+(if (AND (IN #parts #pt-system) (= @user-level 2))
+	(set #cpu020
+		(askchoice
+			(prompt "Which build of ahi.device and paula.audio should be installed?\n\nDetected CPU: " #cpu)
+			(help
+				"The 68000 build runs on every Amiga. The 68020-68060 build uses the larger CPUs' instructions and is faster there, but crashes on a 68000 or 68010.\n\n"
+				"The detected CPU selects the default. Choose the other build only when this system disk will be used in another Amiga.\n\n"
+				@askchoice-help)
+			(choices "68000/68010 build" "68020-68060 build")
+			(default #cpu020))))
+(set #cpuext (select #cpu020 ".000" ".020"))
+(set #cpuname (select #cpu020 "68000/68010" "68020-68060"))
+
+; Preferences editor
+(set #gui 0)
+(if (AND (= #srcmui 0) (<> #srcra 0))
+	(set #gui 1))
+(if (AND (<> #srcmui 0) (<> #srcra 0))
+	(
+		(if (AND (= #havemui 0) (<> #havera 0))
+			(set #gui 1))
+		(if (AND (IN #parts #pt-prefs) (> @user-level 0))
+			(set #gui
+				(askchoice
+					(prompt
+						"Which preferences editor should be installed as SYS:Prefs/AHI?\n\n"
+						(if #havemui "MUI was found. " "MUI was not found. ")
+						(if #havera "ReAction was found." "ReAction was not found."))
+					(help
+						"Both editors change the same settings.\n\n"
+						"The MUI editor needs MUI 3.8 or newer.\n\n"
+						"The ReAction editor needs the ReAction classes of OS 3.2 (or OS 3.5 and later, or ClassAct on OS 3.0/3.1).\n\n"
+						@askchoice-help)
+					(choices "MUI editor" "ReAction editor")
+					(default #gui))))))
+(set #guisrc (select #gui "User/Prefs/AHI_MUI" "User/Prefs/AHI_ReAction"))
+(set #guiname (select #gui "MUI" "ReAction"))
+(set #guiok (select #gui #havemui #havera))
+
+; AUDIO: mount entry. An existing entry, wherever it is, is kept.
+(set #audioentry "")
+(if (exists "DEVS:DOSDrivers/AUDIO" (noreq))
+	(set #audioentry "DEVS:DOSDrivers/AUDIO"))
+(if (AND (= #audioentry "") (exists "SYS:Storage/DOSDrivers/AUDIO" (noreq)))
+	(set #audioentry "SYS:Storage/DOSDrivers/AUDIO"))
+(set #audioboot 1)
+(if (AND (IN #parts #pt-audio) (AND (= #audioentry "") (> @user-level 0)))
+	(set #audioboot
+		(askbool
+			(prompt "Should AUDIO: be mounted when the Amiga starts?")
+			(help "With Yes the mount entry goes to DEVS:DOSDrivers and AUDIO: is there after every start; it uses little memory until a program opens it. With No it goes to SYS:Storage/DOSDrivers, and you mount AUDIO: yourself when you need it (double-click its icon).\n\n" @askbool-help)
+			(default 1))))
+(set #audiodir (select #audioboot "SYS:Storage/DOSDrivers" "DEVS:DOSDrivers"))
+
+; Catalogs
+(set #catalogs "/" #catall 0)
+(if (IN #parts #pt-catalogs)
+	(
+		; 0 own language, 1 all, 2 choose, 3 none
+		(set #catmode (select #langcat 3 0))
+		(if (> @user-level 0)
+			(if #langcat
+				(set #catmode
+					(askchoice
+						(prompt "Which catalogs should be installed?\n\nYour Locale language is " #lang ".")
+						(help "AHI is in English, which needs no catalog. Catalogs go to LOCALE:Catalogs/<language>.\n\n" @askchoice-help)
+						(choices (cat "Only " #lang) "All languages" "Let me choose" "None")
+						(default 0)))
+				(set #catmode
+					(+ 1 (askchoice
+						(prompt "Which catalogs should be installed?\n\n"
+							(if (OR (= #lang "") (= #lang "english"))
+								"Your Locale language is English, which needs no catalog."
+								(cat "There is no AHI catalog for " #lang ", so AHI will be in English.")))
+						(help "AHI is in English, which needs no catalog. Catalogs go to LOCALE:Catalogs/<language>.\n\n" @askchoice-help)
+						(choices "All languages" "Let me choose" "None")
+						(default 2))))))
+		(if (= #catmode 0)
+			(set #catalogs (cat "/" #lang "/")))
+		(if (= #catmode 1)
+			(set #catall 1))
+		(if (= #catmode 2)
+			(
+				; Up to eight languages per list, spread evenly over the lists.
+				(set #langcount 0)
+				(foreach "User/Catalogs" "#?"
+					(if (> @each-type 0)
+						(set #langcount (+ #langcount 1))))
+				(set #pages (/ (+ #langcount 7) 8))
+				(if (= #pages 0)
+					(set #pages 1))
+				(set #pagesize (/ (+ #langcount (- #pages 1)) #pages))
+				(set #page 0)
+				(while (< #page #langcount)
+					(
+						(P_LangPage)
+						(set #page (+ #page #pagesize))))))))
+(set #catcount 0 #catnames "")
+(foreach "User/Catalogs" "#?"
+	(if (> @each-type 0)
+		(if (OR #catall (patmatch (cat "#?/" @each-name "/#?") #catalogs))
+			(set #catcount (+ #catcount 1) #catnames (cat #catnames " " @each-name)))))
+(if (= #catcount 0)
+	(set #parts (BITAND #parts 15)))
+
+; User guide. The AHI 4 script put it in HELP:; an old copy there is replaced.
+(set #guidedir "SYS:Help")
+(if (exists "HELP:" (noreq))
+	(set #guidedir "HELP:"))
+(if (AND (IN #parts #pt-guide) (> @user-level 0))
+	(set #guidedir
+		(askdir
+			(prompt "Where should the user guide ahi.guide be installed?")
+			(help "HELP: is where AmigaGuide and the preferences editor look for help files. Without a HELP: assign the default is SYS:Help.\n\n" @askdir-help)
+			(newpath)
+			(default #guidedir))))
+
+; --------------------------------------------------------------------
+; Plan
+
+; Short lines: the page has room for about ten.
+(set #plan "")
+(if (IN #parts #pt-system)
+	(set #plan (cat #plan "ahi.device " #pkgvs " (" #cpuname ")"
+		(if (<> #olddevvs "") (cat ", replaces " #olddevvs) "")
+		"\nDrivers:"
+		(if (IN #drivers #dr-paula) " Paula" "")
+		(if (IN #drivers #dr-filesave) " Filesave" "")
+		(if (IN #drivers #dr-void) " Void" "")
+		(if (= #drivers 0) " none" "")
+		"\nC:AddAudioModes\n")))
+(if (IN #parts #pt-prefs)
+	(set #plan (cat #plan "SYS:Prefs/AHI (" #guiname
+		(if #guiok "" ", not found") ")\n")))
+(if (IN #parts #pt-audio)
+	(set #plan (cat #plan "L:AHI-Handler, "
+		(if (= #audioentry "") (tackon #audiodir "AUDIO") (cat #audioentry " kept")) "\n")))
+(if (IN #parts #pt-guide)
+	(set #plan (cat #plan (tackon #guidedir "ahi.guide") "\n")))
+(if (IN #parts #pt-catalogs)
+	(set #plan (cat #plan "Catalogs:"
+		(if #catall (" all %ld languages" #catcount) #catnames) "\n")))
+(set #plan (cat #plan
+	(if #haveprefs
+		"Your AHI settings are kept."
+		"No AHI settings yet: AHI uses its defaults.")))
+
+; The plan page. Installer 43.3 shows no questions (and no message) at
+; Novice level, so Novice users go from the welcome page to the copying
+; with the defaults; the plan is in the log.
+(if (NOT (askbool
+	(prompt
+		(if @pretend "Pretend mode: nothing will be changed.\n" "")
+		"AHI will be installed:\n\n" #plan)
+	(help "Proceed installs the parts listed. Cancel ends the installation before any file is copied.\n\n" @askbool-help)
+	(choices "Proceed" "Cancel")
+	(default 1)))
+	(abort "Nothing was installed."))
+
+; --------------------------------------------------------------------
+; Install
+
+(set @default-dest "DEVS:")
+(set #kept "")
+(complete 10)
+
+(if (IN #parts #pt-system)
+	(
+		(set #mkdir "DEVS:AHI") (P_MakeDir)
+		(set #mkdir "DEVS:AudioModes") (P_MakeDir)
+		(set #src (cat "User/Devs/ahi.device" #cpuext) #dir "DEVS:" #name "ahi.device")
+		(P_VersionedCopy)
+		(complete 25)
+		(set #src "User/C/AddAudioModes" #dir "C:" #name "AddAudioModes")
+		(P_VersionedCopy)
+		(protect "C:AddAudioModes" "+e")
+		(if (IN #drivers #dr-paula)
+			((set #drv "paula.audio" #mode "PAULA") (P_Driver)))
+		(if (IN #drivers #dr-filesave)
+			((set #drv "filesave.audio" #mode "FILESAVE") (P_Driver)))
+		(if (IN #drivers #dr-void)
+			((set #drv "void.audio" #mode "VOID") (P_Driver)))))
+(complete 45)
+
+(if (IN #parts #pt-prefs)
+	(
+		; No version check: switching between the MUI and ReAction editors
+		; must work in both directions.
+		(copyfiles
+			(prompt (cat "Installing the " #guiname " preferences editor as SYS:Prefs/AHI"))
+			(help @copyfiles-help)
+			(source #guisrc)
+			(dest "SYS:Prefs")
+			(newname "AHI"))
+		(protect "SYS:Prefs/AHI" "+e")
+		(if (NOT (exists "SYS:Prefs/AHI.info" (noreq)))
+			(copyfiles
+				(prompt "Installing SYS:Prefs/AHI.info")
+				(help @copyfiles-help)
+				(source "User/Prefs/AHI.info")
+				(dest "SYS:Prefs")
+				(noposition)))))
+(complete 60)
+
+(if (IN #parts #pt-audio)
+	(
+		(set #src "User/L/AHI-Handler" #dir "L:" #name "AHI-Handler")
+		(P_VersionedCopy)
+		(protect "L:AHI-Handler" "+e")
+		(if (= #audioentry "")
+			(
+				(set #mkdir #audiodir) (P_MakeDir)
+				(copyfiles
+					(prompt (cat "Installing the AUDIO: mount entry in " #audiodir))
+					(help @copyfiles-help)
+					(source "User/Devs/DOSDrivers/AUDIO")
+					(dest #audiodir)
+					(infos)
+					(noposition))))))
+(complete 70)
+
+(if (IN #parts #pt-guide)
+	(
+		(set #mkdir #guidedir) (P_MakeDir)
+		(copyfiles
+			(prompt (cat "Installing " (tackon #guidedir "ahi.guide")))
+			(help @copyfiles-help)
+			(source "User/Help/ahi.guide")
+			(dest #guidedir))))
+(complete 80)
+
+(if (IN #parts #pt-catalogs)
+	(foreach "User/Catalogs" "#?"
+		(if (> @each-type 0)
+			(if (OR #catall (patmatch (cat "#?/" @each-name "/#?") #catalogs))
+				((set #catlang @each-name) (P_Catalog))))))
+(complete 90)
+
+; Rebuild the audio mode list as the AHI 4 script did. Flushing first lets
+; an unused older ahi.device leave memory, so AddAudioModes loads the new one.
+(set #addrc 0 #resafter 0)
+(if (AND (IN #parts #pt-system) (NOT @pretend))
+	(
+		(run "Avail >NIL: FLUSH")
+		(set #addrc
+			(run "C:AddAudioModes >NIL: REFRESH"
+				(prompt "Rebuilding the audio mode list with AddAudioModes")
+				(help "AddAudioModes REFRESH reads every file in DEVS:AudioModes again.")))
+		(set #resafter (getversion "ahi.device" (resident)))))
+(complete 100)
+
+; --------------------------------------------------------------------
+; Summary: a short one for the last page (it has room for about eight
+; lines), the full one for the log.
+
+(set #vf "DEVS:ahi.device") (P_ReadVer)
+(set #devnow #vnum #devnowvs #vtext)
+(set #v #resafter) (P_FmtVer) (set #resvs #vs)
+(set #reboot (AND (<> #resafter 0) (<> #resafter #devnow)))
+
+(set #sum "" #log "")
+(if (IN #parts #pt-system)
+	(
+		(set #sum (cat #sum "ahi.device " (if @pretend #pkgvs #devnowvs) ", " #cpuname " build.\n"))
+		(if (NOT @pretend)
+			(
+				(set #sum (cat #sum
+					(if (<> #addrc 0) ("AddAudioModes failed (%ld): reboot.\n" #addrc) "Audio modes updated. ")
+					(if #reboot "Reboot before using AHI.\n" (if (= #addrc 0) "No reboot needed.\n" ""))))
+				(set #log (cat #log
+					"DEVS:ahi.device is " #devnowvs " (" #cpuname " build).\n"
+					("AddAudioModes REFRESH returned %ld.\n" #addrc)
+					(if #reboot (cat "ahi.device " #resvs " is still in memory: reboot before using AHI.\n") "No reboot is needed.\n")))))))
+(if (<> #kept "")
+	(set #sum (cat #sum "Kept newer:" #kept "\n")))
+(if (IN #parts #pt-prefs)
+	(set #sum (cat #sum
+		(if #haveprefs "Your settings were kept.\n" "Set up AHI with SYS:Prefs/AHI.\n")
+		(if #guiok "" (cat "The editor needs " #guiname ".\n")))))
+(if (AND (IN #parts #pt-audio) (= #audioentry ""))
+	(set #log (cat #log
+		(if #audioboot
+			"AUDIO: is mounted from the next start on.\n"
+			"Mount AUDIO: by double-clicking SYS:Storage/DOSDrivers/AUDIO.\n"))))
+(if (IN #parts #pt-guide)
+	(set #log (cat #log "User guide: " (tackon #guidedir "ahi.guide") "\n")))
+
+(delete "ENV:AHIInstallVer" (safe))
+(transcript (cat #sum #log))
+(exit
+	(if @pretend "Pretend mode: nothing was changed.\n" "AHI is installed.\n")
+	#sum)
