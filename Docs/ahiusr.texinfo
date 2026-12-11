@@ -583,7 +583,7 @@ lower mixing frequency.
 
 Double-click @file{Install AHI} and choose a user level.  At the
 @samp{Novice} level the script uses the defaults described below.  At
-the @samp{Average} and @samp{Expert} levels it also asks where to put
+the @samp{Intermediate} and @samp{Expert} levels it also asks where to put
 the guide and which catalogs to install.  The script installs these
 parts:
 
@@ -610,7 +610,7 @@ its icon.
 @item User guide
 This guide, as @file{HELP:ahi.guide}.  If there is no @file{HELP:}
 assign, the guide goes to @file{SYS:Help/ahi.guide}.  At the
-@samp{Average} and @samp{Expert} levels you can choose another drawer.
+@samp{Intermediate} and @samp{Expert} levels you can choose another drawer.
 
 @item Catalogs
 @file{LOCALE:Catalogs/<language>/ahi.catalog} and
@@ -626,7 +626,9 @@ whether you need to reboot.  A reboot is needed when an older
 @file{ahi.device} is still in memory.
 
 In pretend mode the script shows what it would do without copying
-anything.  The Installer log records what the script did.
+anything.  The Installer log records what the script did.  When the log
+goes to a file, which is the default at the @samp{Novice} level, it is
+@file{SYS:Prefs/install_log_file}.
 
 
 @node Upgrading, Manual installation, Using the installer, Installation

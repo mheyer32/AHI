@@ -141,7 +141,7 @@ for cfg in 68000:000 68020-60:020; do
 		run "configure-$tag.log" sh "$src/configure" --host=m68k-amigaos \
 			--build="$build" --with-cpu="$cpu")
 	run "bindist-$tag.log" "$MAKE" -C "build-$tag" -j"$JOBS" bindist-tree \
-		"AHIARCH=m68k-amigaos >= 3.0.0"
+		"AHIARCH=m68k-amigaos"
 done
 
 s0=$WORKDIR/stage-000
