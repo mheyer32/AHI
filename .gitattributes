@@ -12,3 +12,4 @@ Makefile* text eol=lf
 makefile* text eol=lf
 smakefile text eol=lf
 version.* text eol=lf
+/Install/Install[[:space:]]AHI text eol=lf
