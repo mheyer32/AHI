@@ -103,6 +103,17 @@ struct AHISoundData
   ULONG   sd_Length;
 };
 
+/* The 68000 and 68010 C backend mixes 16-bit sources with muls.w helpers,
+   and mono output through tables as well. From the 68020, 16-bit sources
+   to stereo output use muls.w helpers, or muls.l at wider gains. */
+#if defined(__mc68000__) && !defined(__mc68020__) && !defined(__mc68030__) && \
+    !defined(__mc68040__) && !defined(__mc68060__)
+#define AHI_MIX_WORD_MULS 1
+#define AHI_MIX_MONO_TABLES 1
+#elif defined(__mc68000__)
+#define AHI_MIX_LONG_MULS 1
+#endif
+
 /* Private AHIChannelData */
 
 struct AHIChannelData
@@ -195,6 +206,36 @@ struct AHIChannelData
   UWORD   cd_ChannelNo;
   UWORD   cd_Pad3;
   LONG    cd_AntiClickCount;
+  struct AHIMixTable *cd_LeftTable;
+  struct AHIMixTable *cd_RightTable;
+  /* NextSamples(): the step and last offset of the sound last counted,
+     its count from offset zero, and the remainder of that division. */
+  Fixed64 cd_LoopAdd;
+  Fixed64 cd_LoopLastOffset;
+  Fixed64 cd_LoopRemainder;
+  LONG    cd_LoopSamples;
+  /* AHI_SetSound(), master volume changes, and AHI_SetVol() and
+     AHI_SetFreq() calls that leave the next fields apart from the current
+     ones count here. Mix() keeps the count plus one after an end of
+     sound; while that still matches, the next one repeats the sound and
+     has no fields to copy. */
+  ULONG   cd_Changes;
+  ULONG   cd_LoopChanges;
+  /* The table path for cd_TableRoutine, found again when the routine
+     changes: helpers, the source frame size in bytes (0 keeps the
+     routine), 16-bit sources, and a mono routine mixing one sample. */
+  APTR    cd_TableRoutine;
+  APTR    cd_TableAdd;
+  APTR    cd_TableWrite;
+  UWORD   cd_TableFrame;
+  UBYTE   cd_TableWords;
+  UBYTE   cd_TableSingle;
+#if defined(AHI_MIX_WORD_MULS) || defined(AHI_MIX_LONG_MULS)
+  /* 16-bit helpers, Add and Write: gains from -0x8000 to 0x7fff, then
+     0x8000 to 0x17fff on the 68000 and 68010, any other gain from the
+     68020. */
+  const APTR *cd_TableMul;
+#endif
 };
 
 #define AHIACB_NOMIXING 31              /* private ahiac_Flags flag */
@@ -240,6 +281,8 @@ struct AHIPrivAudioCtrl
   #ifdef __AMIGAOS4__
   struct AHIsubIFace*        ahiac_IAHIsub;
   #endif
+  struct AHIMixTable*         ahiac_MixTables;
+  ULONG                      ahiac_NextMixTable;
 };
 
 #endif /* ahi_ahi_def_h */

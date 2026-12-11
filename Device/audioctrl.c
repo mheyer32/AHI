@@ -642,6 +642,17 @@ _AHI_AllocAudioA( struct TagItem* tags,
     
     audioctrl->ac.ahiac_PostTimerFunc->h_Entry    = (HOOKFUNC) HookEntry;
     audioctrl->ac.ahiac_PostTimerFunc->h_SubEntry = (HOOKFUNC) PostTimerFunc;
+
+#if defined(__GNUC__) && defined(__mc68000__) && !defined(__AROS__)
+    /* A disabled CPU limit needs neither clock reads nor usage accounting. */
+    if( audioctrl->ahiac_MaxCPU == 0x100 )
+    {
+      audioctrl->ac.ahiac_PreTimer = (BOOL (*)(void)) NoTimer;
+      audioctrl->ac.ahiac_PostTimer = (void (*)(void)) (NoTimer + 1);
+      audioctrl->ac.ahiac_PreTimerFunc->h_Entry = (HOOKFUNC) NoTimer;
+      audioctrl->ac.ahiac_PostTimerFunc->h_Entry = (HOOKFUNC) (NoTimer + 1);
+    }
+#endif
     
     if( !InitMixroutine( audioctrl ) ) goto error;
   }
@@ -744,9 +755,15 @@ _AHI_FreeAudio( struct AHIPrivAudioCtrl* audioctrl,
 //KPrintF("Called AHIsub_Stop(play|record)\n");
         AHIsub_Stop(AHISF_PLAY|AHISF_RECORD,(struct AHIAudioCtrlDrv *)audioctrl);
 
-        for(i=audioctrl->ac.ahiac_Sounds-1;i>=0;i--)
+        /* Mixing setup may have failed before allocating the sound array.
+           Hardware mixers do not use that array and still need unloading. */
+        if( (audioctrl->ac.ahiac_Flags & AHIACF_NOMIXING)
+            || audioctrl->ahiac_SoundDatas != NULL )
         {
-          AHI_UnloadSound(i,(struct AHIAudioCtrl *)audioctrl);
+          for(i=audioctrl->ac.ahiac_Sounds-1;i>=0;i--)
+          {
+            AHI_UnloadSound(i,(struct AHIAudioCtrl *)audioctrl);
+          }
         }
       }
 //KPrintF("Called AHIsub_FreeAudio()\n");

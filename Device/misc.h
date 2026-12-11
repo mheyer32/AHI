@@ -100,10 +100,5 @@ PostTimerFunc( struct Hook*             hook,
 	       struct AHIPrivAudioCtrl* audioctrl,
 	       void*                    null );
 
-BOOL
-PreTimer( struct AHIPrivAudioCtrl* audioctrl );
-
-void
-PostTimer( struct AHIPrivAudioCtrl* audioctrl );
 
 #endif /* ahi_misc_h */

@@ -155,6 +155,12 @@ _AHI_SetVol ( UWORD                    channel,
 
   AHIsub_Disable(&audioctrl->ac);
 
+  /* Mix() repeats a looping sound without copying its fields while
+     cd_Changes stays the same. A change that takes effect at once leaves
+     the next fields equal to the current ones and does not count. */
+  if( !( flags & AHISF_IMM ) || cd->cd_DelayedType != cd->cd_NextType )
+    ++cd->cd_Changes;
+
   cd->cd_NextVolumeLeft  = ((volume >> 1) * ((0x10000 - abs(pan)) >> 1)) >> (16 - 2);
   cd->cd_NextVolumeRight = ((volume >> 1) * (pan >> 1)) >> (16 - 2);
 
@@ -171,13 +177,21 @@ _AHI_SetVol ( UWORD                    channel,
     cd->cd_DelayedVolumeLeft  = cd->cd_NextVolumeLeft;
     cd->cd_DelayedVolumeRight = cd->cd_NextVolumeRight;
 
-    SelectAddRoutine( cd->cd_DelayedVolumeLeft,
-                      cd->cd_DelayedVolumeRight, 
-                      cd->cd_DelayedType, 
-                      audioctrl,
-                     &cd->cd_DelayedScaleLeft,
-                     &cd->cd_DelayedScaleRight, 
-         (ADDFUNC**) &cd->cd_DelayedAddRoutine );
+    /* The selection depends only on the volumes and the type. */
+    if( cd->cd_DelayedType == cd->cd_NextType )
+    {
+      cd->cd_DelayedScaleLeft  = cd->cd_NextScaleLeft;
+      cd->cd_DelayedScaleRight = cd->cd_NextScaleRight;
+      cd->cd_DelayedAddRoutine = cd->cd_NextAddRoutine;
+    }
+    else
+      SelectAddRoutine( cd->cd_DelayedVolumeLeft,
+                        cd->cd_DelayedVolumeRight,
+                        cd->cd_DelayedType,
+                        audioctrl,
+                       &cd->cd_DelayedScaleLeft,
+                       &cd->cd_DelayedScaleRight,
+           (ADDFUNC**) &cd->cd_DelayedAddRoutine );
 
     /* Enable anti-click routine */
     cd->cd_AntiClickCount = audioctrl->ac.ahiac_AntiClickSamples;
@@ -197,6 +211,7 @@ _AHI_SetVol ( UWORD                    channel,
     else
     {
       cd->cd_VolDelayed = TRUE;
+      ++cd->cd_Changes;
     }
   }
 
@@ -313,6 +328,10 @@ _AHI_SetFreq ( UWORD                    channel,
   
   AHIsub_Disable(&audioctrl->ac);
 
+  /* As in AHI_SetVol(), only a change that waits counts. */
+  if( !( flags & AHISF_IMM ) )
+    ++cd->cd_Changes;
+
   cd->cd_NextAdd = (Fixed64) add << 16;
 
   if(flags & AHISF_IMM)
@@ -350,6 +369,7 @@ _AHI_SetFreq ( UWORD                    channel,
     else
     {
       cd->cd_FreqDelayed = TRUE;
+      ++cd->cd_Changes;
     }
   }
 
@@ -453,6 +473,8 @@ _AHI_SetSound ( UWORD                    channel,
 
   AHIsub_Disable(&audioctrl->ac);
 
+  ++cd->cd_Changes;
+
   if(sound == AHI_NOSOUND)
   {
     cd->cd_NextSoundOK    = FALSE;
@@ -511,13 +533,22 @@ _AHI_SetSound ( UWORD                    channel,
       cd->cd_DelayedType          = cd->cd_NextType;
       cd->cd_DelayedSoundOK       = cd->cd_NextSoundOK;
 
-      SelectAddRoutine( cd->cd_DelayedVolumeLeft,
-                        cd->cd_DelayedVolumeRight,
-                        cd->cd_DelayedType,
-                        audioctrl,
-                       &cd->cd_DelayedScaleLeft,
-                       &cd->cd_DelayedScaleRight,
-           (ADDFUNC**) &cd->cd_DelayedAddRoutine );
+      /* The selection depends only on the volumes and the type. */
+      if( cd->cd_DelayedVolumeLeft == cd->cd_NextVolumeLeft
+          && cd->cd_DelayedVolumeRight == cd->cd_NextVolumeRight )
+      {
+        cd->cd_DelayedScaleLeft  = cd->cd_NextScaleLeft;
+        cd->cd_DelayedScaleRight = cd->cd_NextScaleRight;
+        cd->cd_DelayedAddRoutine = cd->cd_NextAddRoutine;
+      }
+      else
+        SelectAddRoutine( cd->cd_DelayedVolumeLeft,
+                          cd->cd_DelayedVolumeRight,
+                          cd->cd_DelayedType,
+                          audioctrl,
+                         &cd->cd_DelayedScaleLeft,
+                         &cd->cd_DelayedScaleRight,
+             (ADDFUNC**) &cd->cd_DelayedAddRoutine );
 
       cd->cd_DelayedSamples = CalcSamples( cd->cd_DelayedAdd,
                                            cd->cd_DelayedType,

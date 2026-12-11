@@ -61,14 +61,16 @@ DESCRIPTION
      · 8SVX (mono) and AIFF/AIFC (mono & stereo) sample render
      · ...and more.
 
-     * Fast, powerful mixing routines (yeah, right... haha)
+     * Software mixing
 
-     The device's mixing routines mix 8- or 16-bit signed samples, both
-     mono and stereo, located in Fast-RAM and outputs 32-bit mono or stereo
-     (with stereo panning if desired) data, using any number of channels
-     (as long as 'any' means less than 128...).  Tables are no longer
-     used, which might affect performace slightly. Instead, version 6
-     forcuses slightly more on the quality of the sound.
+     The device mixes signed 8-, 16- and 32-bit samples from multiple
+     channels, with stereo panning. LoFi modes use 16-bit output.
+     HiFi modes use linear interpolation and 32-bit output.
+
+     8-bit samples use lookup tables for LoFi stereo mixing without
+     reducing volume precision, and 16-bit samples one multiplication
+     per sample. On the 68000 and 68010, LoFi mono modes do as well. The optional cache uses about 1 KiB per
+     channel. If memory is short, mixing continues without it.
      
      * Support for non-realtime mixing
 
