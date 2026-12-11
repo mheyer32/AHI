@@ -132,6 +132,9 @@ enum actionIDs {
 #define EndMenu         { NM_END, NULL, NULL, 0, 0, NULL }
 #define ItCk(t,s,i,f)   { NM_ITEM, t, s, f, 0, (APTR)i }
 
+/* MUI 3.8 is muimaster.library V19; MUIMASTER_VMIN in newer SDKs is 20 */
+#define MUI_VERSION 19
+
 struct Library       *MUIMasterBase  = NULL;
 
 #ifdef __AMIGAOS4__
@@ -543,10 +546,10 @@ BOOL BuildGUI(char *screenname)
 
   UpdateStrings();
 
-  MUIMasterBase = (void *)OpenLibrary("muimaster.library", MUIMASTER_VMIN);
+  MUIMasterBase = (void *)OpenLibrary("muimaster.library", MUI_VERSION);
   if(MUIMasterBase == NULL)
   {
-    Printf((char *) msgTextNoOpen, (ULONG) "muimaster.library", MUIMASTER_VMIN);
+    Printf((char *) msgTextNoOpen, (ULONG) "muimaster.library", MUI_VERSION);
     Printf("\n");
     return FALSE;
   }
