@@ -791,15 +791,19 @@ TableGains( struct AHIChannelData *cd, LONG *left, LONG *right )
 
 /* The helpers for wider frames read each frame after writing the previous
    one. Output that overlaps the source therefore keeps the configured
-   routine, which reads a frame before it writes. */
+   routine, which reads a frame before it writes. A step above one skips
+   source frames and its fraction adds at most one more frame per step, so
+   the extent is wider than the last byte a call can read. */
 static BOOL
 TableOverlap( struct AHIChannelData *cd, LONG frame, void **dst, LONG samples )
 {
-  ULONG first = (ULONG) cd->cd_DataStart + frame * (ULONG) (cd->cd_Offset >> 32);
-  ULONG dest = (ULONG) *dst;
+  ULONG step   = 1 + (ULONG) ( cd->cd_Add >> 32 );
+  ULONG first  = (ULONG) cd->cd_DataStart + frame * (ULONG) ( cd->cd_Offset >> 32 );
+  ULONG dest   = (ULONG) *dst;
+  ULONG extent = frame * ( (ULONG) samples * step + 1 );
 
   return first < dest + 4 * (ULONG) samples
-         && dest < first + frame * (ULONG) samples;
+         && dest < first + extent;
 }
 
 /* Table helpers keep each m68k backend's gain and phase precision and
@@ -1088,8 +1092,9 @@ Mix( struct Hook*             unused_Hook,
               TableGains( cd, &left, &right );
               if( frame != 0 && ( left != 0 || right != 0 )
                   && !( source < (ULONG) buffer_end
-                        && source + frame * (ULONG)(cd->cd_LastOffset >> 32)
-                           >= (ULONG) buffer_start ) )
+                        && source
+                             + frame * ( (ULONG) (cd->cd_LastOffset >> 32) + 1 )
+                           > (ULONG) buffer_start ) )
                 initialize = TRUE;
               else
                 FinishMixInitialization( &unwritten, buffer_end );

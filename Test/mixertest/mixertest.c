@@ -266,8 +266,13 @@ void FixtureFreeVec(APTR memory)
 
 static int allocation_tests(void)
 {
+#ifdef AHI_MIX_LONG_TABLES
+  const unsigned failures = 5;        /* the LONG pool is allocated last */
+#else
+  const unsigned failures = 4;
+#endif
   unsigned failure;
-  for(failure = 0; failure <= 3; ++failure)
+  for(failure = 0; failure < failures; ++failure)
   {
     struct AHIPrivAudioCtrl ac;
     BOOL initialized;
@@ -278,9 +283,10 @@ static int allocation_tests(void)
     allocation_count = 0;
     fail_allocation = failure;
     initialized = InitMixroutine(&ac);
-    if(initialized != (failure == 0 || failure == 3))
+    if(initialized != (failure == 0 || failure >= 3)
+       || initialized && allocation_count != failures - 1)
     {
-      printf("FAIL allocation %u\n", failure);
+      printf("FAIL allocation %u count %u\n", failure, allocation_count);
       return 1;
     }
     if(initialized)
@@ -305,6 +311,35 @@ static int allocation_tests(void)
         printf("FAIL allocation fallback %u\n", failure);
         return 1;
       }
+#ifdef AHI_MIX_LONG_TABLES
+      /* Without the LONG pool a 16-bit source keeps the configured routine. */
+      {
+        static WORD wide[16] = {300,-300,32767,-32768,9,-9,5,-5};
+        struct AHIChannelData *word = &ac.ahiac_ChannelDatas[1];
+        LONG wl = 0, wr = 0;
+        Fixed64 wphase = 0;
+        void *c = original, *d = optimized;
+
+        memset(original, 0, sizeof original);
+        memset(optimized, 0, sizeof optimized);
+        word->cd_AddRoutine = (APTR)AddLofiWordStereo;
+        word->cd_ScaleLeft = 0x12000;
+        word->cd_ScaleRight = 0x56000;
+        word->cd_DataStart = wide;
+        word->cd_Add = (Fixed64)1 << 32;
+        AddLofiWordStereo(8, word->cd_ScaleLeft, word->cd_ScaleRight,
+                          &wl, &wr, wide, &c, 0, word->cd_Add, &wphase, FALSE);
+        if(AddChannelSamples(&ac, word, 8, &d, FALSE, FALSE) != 8 ||
+           word->cd_Offset != wphase ||
+           memcmp(original, optimized, sizeof original) ||
+           (word->cd_LeftLongTable != NULL) != (ac.ahiac_MixLongTables != NULL) ||
+           (word->cd_RightLongTable != NULL) != (ac.ahiac_MixLongTables != NULL))
+        {
+          printf("FAIL allocation word fallback %u\n", failure);
+          return 1;
+        }
+      }
+#endif
     }
     CleanUpMixroutine(&ac);
     if(outstanding != 0 || ac.ahiac_ChannelDatas != NULL ||
@@ -714,8 +749,15 @@ static int initialization_tests(void)
 {
   static BYTE wave[16] = {64,-64,32,-32,1,127,-128,0,9,-9,4,-4,2,-2,7,-7};
   static WORD wide[16] = {300,-300,32767,-32768,9,-9,5,-5};
+#ifdef AHI_MIX_LONG_TABLES
+  static struct AHIMixLongTable init_long[2];
+#endif
   unsigned scenario, pass, channel;
+#ifdef AHI_MIX_LONG_TABLES
+  for(scenario = 0; scenario < 26; ++scenario)
+#else
   for(scenario = 0; scenario < 25; ++scenario)
+#endif
   {
     struct AHIPrivAudioCtrl ac[2];
     struct AHIChannelData cd[2][3];
@@ -740,6 +782,15 @@ static int initialization_tests(void)
       a->ahiac_BuffSizeNow = (scenario == 16 ? 96 : 48) + 13;
       a->ahiac_SetMasterVolume = 0x10000;
       a->ahiac_MixTables = pass && scenario != 14 ? tables : NULL;
+#ifdef AHI_MIX_LONG_TABLES
+      if(pass && scenario == 25)
+      {
+        memset(init_long, 0, sizeof init_long);
+        a->ahiac_MixLongTables = init_long;
+        first->cd_LeftLongTable = &init_long[0];
+        first->cd_RightLongTable = &init_long[1];
+      }
+#endif
       a->ahiac_WetList = first;
       a->ahiac_DryList = &cd[pass][2];
       first->cd_Succ = &cd[pass][1];
@@ -834,6 +885,18 @@ static int initialization_tests(void)
           break;
         case 24:
           first->cd_NextAdd = ((Fixed64)1 << 32) | 0xffff;
+          break;
+        case 25:
+          /* The right sample of the last stereo frame is the first output
+             word; 16-bit data stays word aligned for the 68000. */
+          first->cd_Type = first->cd_NextType = AHIST_S16S;
+          first->cd_DataStart = first->cd_NextDataStart = buffer - 62;
+          first->cd_AddRoutine = first->cd_NextAddRoutine = (APTR)AddLofiWordsStereo;
+          first->cd_LastOffset = first->cd_NextLastOffset = ((Fixed64)16 << 32) - 1;
+          first->cd_Offset = (Fixed64)15 << 32;
+          first->cd_ScaleRight = first->cd_NextScaleRight = 0x800;
+          first->cd_Samples = 1;
+          first->cd_NextSoundOK = FALSE;
           break;
       }
       Mix(NULL, a, buffer);
@@ -1145,8 +1208,16 @@ format_case( ADDFUNC *routine, APTR src, int mode, LONG gl, LONG gr,
   APTR data = src, oracle = src;
   int left = words ? gl != 0 : (WORD) (gl >> 8) != 0;
   int right = words ? gr != 0 : (WORD) (gr >> 8) != 0;
+  /* Only the forward routines have table entries. */
+  int capable = routine == (ADDFUNC *)AddLofiBytesStereo
+#ifdef AHI_MIX_LONG_TABLES
+             || routine == (ADDFUNC *)AddLofiWordStereo
+             || routine == (ADDFUNC *)AddLofiWordsStereo
+#endif
+             ;
   /* Output that overlaps the source keeps the configured routine. */
-  int used = tables && mode != 2 && ( left || right ) && ( initialize || !stop );
+  int used = tables && capable && mode != 2 && ( left || right )
+             && ( initialize || !stop );
   unsigned i;
 
   /* The buffers hold 1100 words: a case that reads a frame beyond them
@@ -1208,29 +1279,52 @@ format_case( ADDFUNC *routine, APTR src, int mode, LONG gl, LONG gr,
   {
 #ifdef AHI_MIX_LONG_TABLES
     /* Entry 127 holds the product with -1 and entry 383 that with 255;
-       an unused table keeps its canary. */
+       an unused table keeps its canary. Every entry is checked once per
+       gain pair and step, which keeps the 68000 run short. */
     if( ( left ? ( used ? ( long_cache[0].scale != gl ||
-                            long_cache[0].samples[127] != -gl ||
-                            long_cache[0].samples[383] != 255 * gl )
+                            long_cache[0].samples[127]
+                              != (LONG) (0UL - (ULONG) gl) ||
+                            long_cache[0].samples[383]
+                              != (LONG) (255UL * (ULONG) gl) )
                           : long_cache[0].samples[127] != 0x12345678 )
                : long_cache[0].samples[127] != 0x12345678 ) ||
         ( right ? ( used ? ( long_cache[1].scale != gr ||
-                             long_cache[1].samples[127] != -gr ||
-                             long_cache[1].samples[383] != 255 * gr )
+                             long_cache[1].samples[127]
+                               != (LONG) (0UL - (ULONG) gr) ||
+                             long_cache[1].samples[383]
+                               != (LONG) (255UL * (ULONG) gr) )
                          : long_cache[1].samples[127] != 0x12345678 )
                 : long_cache[1].samples[127] != 0x12345678 ) )
       return printf("FAIL format %s long table state\n", name);
+    for(i = 0; count == 17 && mode == 0 && i < 384; ++i)
+      if( ( left && used && long_cache[0].samples[i]
+                       != (LONG) ((ULONG) (i - 128) * (ULONG) gl) ) ||
+          ( right && used && long_cache[1].samples[i]
+                        != (LONG) ((ULONG) (i - 128) * (ULONG) gr) ) )
+        return printf("FAIL format %s long table entry\n", name);
 #endif
   }
-  else if( (cd.cd_LeftTable != NULL) != (used && left) ||
-           (cd.cd_RightTable != NULL) != (used && right) )
-    return printf("FAIL format %s table state\n", name);
+  else
+  {
+    UWORD *left_samples = used && left ? cd.cd_LeftTable->samples : NULL;
+    UWORD *right_samples = used && right ? cd.cd_RightTable->samples : NULL;
+
+    if( (cd.cd_LeftTable != NULL) != (left_samples != NULL) ||
+        (cd.cd_RightTable != NULL) != (right_samples != NULL) )
+      return printf("FAIL format %s table state\n", name);
+    for(i = 0; count == 17 && mode == 0 && i < 256; ++i)
+      if( ( left_samples != NULL &&
+            left_samples[i] != (UWORD) ((ULONG) (WORD) (gl >> 8) * (ULONG) (BYTE) i) ) ||
+          ( right_samples != NULL &&
+            right_samples[i] != (UWORD) ((ULONG) (WORD) (gr >> 8) * (ULONG) (BYTE) i) ) )
+        return printf("FAIL format %s table entry\n", name);
+  }
   ++checks;
   return 0;
 }
 
 static int
-format_large( ADDFUNC *routine, int bytes, LONG gl, LONG gr,
+format_large( ADDFUNC *routine, int bytes, LONG gl, LONG gr, Fixed64 add,
               const char *name )
 {
   LONG count = 70001, i;
@@ -1239,7 +1333,7 @@ format_large( ADDFUNC *routine, int bytes, LONG gl, LONG gr,
   UWORD *b = calloc(2 * count + 8, sizeof(UWORD));
   struct AHIPrivAudioCtrl ac;
   struct AHIChannelData cd;
-  Fixed64 add = 0x40000000LL, phase = 0x1234abcdLL;
+  Fixed64 phase = 0x1234abcdLL;
   void *da = a + 2, *db = b + 2;
   LONG l = 0, r = 0, expected, actual;
 
@@ -1253,6 +1347,8 @@ format_large( ADDFUNC *routine, int bytes, LONG gl, LONG gr,
   memset(&ac, 0, sizeof ac);
   memset(&cd, 0, sizeof cd);
   memset(cache, 0, sizeof cache);
+  ac.ac.ahiac_Channels = 1;
+  ac.ahiac_MixTables = cache;
 #ifdef AHI_MIX_LONG_TABLES
   memset(&long_cache, 0, sizeof long_cache);
   ac.ahiac_MixLongTables = long_cache;
@@ -1274,8 +1370,91 @@ format_large( ADDFUNC *routine, int bytes, LONG gl, LONG gr,
     free(data); free(a); free(b);
     return printf("FAIL format %s large\n", name);
   }
+  if(
+#ifdef AHI_MIX_LONG_TABLES
+     routine == (ADDFUNC *)AddLofiWordStereo
+     || routine == (ADDFUNC *)AddLofiWordsStereo
+       ? long_cache[0].scale != gl || long_cache[1].scale != gr :
+#endif
+     cd.cd_LeftTable == NULL || cd.cd_LeftTable->gain != (WORD) (gl >> 8) ||
+     cd.cd_RightTable == NULL || cd.cd_RightTable->gain != (WORD) (gr >> 8))
+  {
+    free(data); free(a); free(b);
+    return printf("FAIL format %s table state\n", name);
+  }
   free(data); free(a); free(b);
   ++checks;
+  return 0;
+}
+
+/* Output that lands on a frame a later step of the same call reads keeps
+   the configured routine, whatever the step and the distance. Output
+   stays word aligned, as the 68000 requires. */
+static int
+step_overlap_tests(void)
+{
+#ifdef AHI_MIX_LONG_TABLES
+  static ADDFUNC *const routines[] = {
+    AddLofiBytesStereo, AddLofiWordStereo, AddLofiWordsStereo
+  };
+#else
+  static ADDFUNC *const routines[] = { AddLofiBytesStereo };
+#endif
+  static const Fixed64 adds[] = {
+    0x180000000LL, 0x200000000LL, 0x2b9f01234LL, 0x300000000LL
+  };
+  unsigned s, k, n;
+  int distance;
+
+  for(s = 0; s < sizeof routines / sizeof *routines; ++s)
+  for(k = 0; k < sizeof adds / sizeof *adds; ++k)
+  for(distance = -8; distance <= 96; distance += 2)
+  for(n = 3; n <= 9; ++n)
+  {
+    struct AHIPrivAudioCtrl ac;
+    struct AHIChannelData cd;
+    UBYTE *model_source = (UBYTE *)original + 300;
+    UBYTE *data = (UBYTE *)optimized + 300;
+    void *a = model_source + distance, *b = data + distance;
+    Fixed64 start = ((Fixed64)4 << 32) | 0x40005678, phase = start;
+    LONG l = 0x12345678, r = 0x76543210, expected, actual;
+    unsigned i;
+
+    for(i = 0; i < sizeof original; ++i)
+      ((UBYTE *)original)[i] = ((UBYTE *)optimized)[i] = (UBYTE)(i * 19 + 2);
+    memset(&ac, 0, sizeof ac);
+    memset(&cd, 0, sizeof cd);
+    memset(cache, 0, sizeof cache);
+#ifdef AHI_MIX_LONG_TABLES
+    memset(long_cache, 0, sizeof long_cache);
+    ac.ahiac_MixLongTables = long_cache;
+    cd.cd_LeftLongTable = &long_cache[0];
+    cd.cd_RightLongTable = &long_cache[1];
+#endif
+    ac.ac.ahiac_Channels = 1;
+    ac.ahiac_MixTables = cache;
+    cd.cd_AddRoutine = (APTR)routines[s];
+    cd.cd_ScaleLeft = 0x12345;
+    cd.cd_ScaleRight = 0x6789a;
+    cd.cd_DataStart = data;
+    cd.cd_Add = adds[k];
+    cd.cd_Offset = start;
+    cd.cd_TempStartPointL = l;
+    cd.cd_TempStartPointR = r;
+    expected = routines[s](n, cd.cd_ScaleLeft, cd.cd_ScaleRight, &l, &r,
+                           model_source, &a, 4, adds[k], &phase, FALSE);
+    actual = AddChannelSamples(&ac, &cd, n, &b, FALSE, FALSE);
+    if(expected != actual || phase != cd.cd_Offset ||
+       (UBYTE *)a - (UBYTE *)original != (UBYTE *)b - (UBYTE *)optimized ||
+       l != cd.cd_TempStartPointL || r != cd.cd_TempStartPointR ||
+       memcmp(original, optimized, sizeof original))
+    {
+      printf("FAIL step overlap routine%u add%u distance%d count%u\n",
+             s, k, distance, n);
+      return 1;
+    }
+    ++checks;
+  }
   return 0;
 }
 
@@ -1308,18 +1487,27 @@ format_tests(void)
     word_source[i] = (WORD)(i * 3863);
     words_source[i] = (WORD)(i * 2657 + 31);
   }
+
+  /* The first frames every case reads hold both endpoints of each table. */
+  for(i = 0; i < 8; ++i)
+  {
+    static const WORD edges[8] = { 0x8000, 0xffff, 0x7fff, 0x00ff,
+                                   0xff00, 0x80ff, 0x7f00, 0x0100 };
+    word_source[300 + i] = edges[i];
+    words_source[150 + i] = edges[i];
+    pair_source[300 + 2 * i] = (UBYTE)(edges[i] >> 8);
+    pair_source[301 + 2 * i] = (UBYTE)edges[i];
+  }
   for(w = 0; w < 2; ++w)
   {
     ADDFUNC *routines[2];
     APTR sources[2];
-    int bytes;
 
     if(w == 0)
     {
       routines[0] = routines[1] = AddLofiBytesStereo;
       sources[0] = pair_source;
       sources[1] = pair_source + 1;       /* byte pairs may start anywhere */
-      bytes = 2;
     }
     else
     {
@@ -1328,7 +1516,6 @@ format_tests(void)
       routines[1] = AddLofiWordsStereo;
       sources[0] = word_source;
       sources[1] = words_source;
-      bytes = 2;
 #else
       break;                              /* the 68020 assembly keeps muls.l */
 #endif
@@ -1359,12 +1546,15 @@ format_tests(void)
       if(format_case(routines[s], sources[s], 2, gl, gr, adds[r], counts[n],
                      FALSE, FALSE, TRUE, w, "overlap")) return 1;
     }
-    if(format_large(routines[0], bytes, 0x12345, 0x6789a, "large"))
-      return 1;
+    /* Both routines, a quarter step and a whole step. */
+    for(r = 0; r < 2; ++r)
+      if(format_large(routines[r], w && r ? 4 : 2, 0x12345, 0x6789a,
+                      r ? 0x100000000LL : 0x40000000LL, "large"))
+        return 1;
   }
   /* A reversed source never reaches a table. */
   if(format_case(AddLofiBytesStereoB, pair_source, 0, 0x10000, 0x8000,
-                 0x100000000LL, 17, FALSE, FALSE, FALSE, 0, "reverse"))
+                 0x100000000LL, 17, FALSE, FALSE, TRUE, 0, "reverse"))
     return 1;
   return 0;
 }
@@ -1376,7 +1566,7 @@ int main(void)
      allocation_tests() || large_count_tests() || sample_count_tests() ||
      alias_tests() || mix_tests() || table_build_tests() || shared_cache_tests() ||
      alignment_tests() || initialization_tests() || backend_tests() ||
-     format_tests())
+     format_tests() || step_overlap_tests())
     return 20;
   printf("PASS mixertest %u comparisons\n", checks);
   return 0;
