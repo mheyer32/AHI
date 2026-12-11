@@ -181,6 +181,18 @@ AC_CHECK_HEADERS( proto/oss.h, HAVE_OSS=1, AC_MSG_WARN( "proto/oss.h is missing.
 AC_CHECK_HEADERS( asm/io.h, HAVE_ASMIO=1, AC_MSG_WARN( "asm/io.h is missing." ))
 AC_CHECK_HEADERS( libraries/openpci.h, HAVE_OPENPCI=1, AC_MSG_WARN( "libraries/openpci.h is missing." ))
 
+dnl The EMU10kx driver uses the OpenPCI I/O calls pci_inb() and friends. The
+dnl toolchain's OpenPCI headers keep them private; the OpenPCI SDK headers in
+dnl external/OpenPCI (on the include path) declare them.
+if test -n "$HAVE_OPENPCI"; then
+ AC_CHECK_DECL( pci_inb,,
+  [HAVE_OPENPCI=""
+   AC_MSG_WARN( [pci_inb() is not declared; check out external/OpenPCI to build the EMU10kx driver.] )],
+  [#include <exec/types.h>
+#include <libraries/openpci.h>
+#include <proto/openpci.h>])
+fi
+
 AC_SUBST(HAVE_OSS)
 AC_SUBST(HAVE_ASMIO)
 AC_SUBST(HAVE_OPENPCI)
