@@ -53,6 +53,7 @@ need() {
 need m68k-amigaos-gcc "m68k-amigaos cross toolchain"
 need sfdc "m68k-amigaos cross toolchain"
 need vasmm68k_mot "m68k-amigaos cross toolchain"
+need m68k-amigaos-strip "m68k-amigaos cross toolchain"
 need "$LHA" "LHa for UNIX"
 need iconv
 need cc "host C compiler for the doc tools"
@@ -191,12 +192,13 @@ echo "Assembling the archive trees"
 
 a=$WORKDIR/usr/AHI
 u=$a/User
-# The devices are the linked binaries (with their symbol hunks), as
-# "make -C Device ahi.device" builds them; LoadSeg does not load symbols.
-put "$WORKDIR/build-000/Device/ahi.device"	"$u/Devs/ahi.device.000"
-put "$WORKDIR/build-020/Device/ahi.device"	"$u/Devs/ahi.device.020"
-put "$s0/User/Devs/AHI/paula.audio"		"$u/Devs/AHI/paula.audio.000"
-put "$s2/User/Devs/AHI/paula.audio"		"$u/Devs/AHI/paula.audio.020"
+put "$s0/User/Devs/ahi.device"			"$u/Devs/ahi.device.000"
+put "$s2/User/Devs/ahi.device"			"$u/Devs/ahi.device.020"
+# bindist strips the device but installs Paula with its symbols. One file
+# per strip call: m68k-amigaos-strip can crash when given several.
+mkdir -p "$u/Devs/AHI"
+m68k-amigaos-strip -o "$u/Devs/AHI/paula.audio.000" "$s0/User/Devs/AHI/paula.audio"
+m68k-amigaos-strip -o "$u/Devs/AHI/paula.audio.020" "$s2/User/Devs/AHI/paula.audio"
 for f in C/AddAudioModes L/AHI-Handler \
 	 Devs/AHI/filesave.audio Devs/AHI/void.audio \
 	 Devs/AudioModes/PAULA Devs/AudioModes/FILESAVE Devs/AudioModes/VOID \
