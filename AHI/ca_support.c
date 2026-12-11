@@ -14,11 +14,13 @@
 #define AllocList() AllocSysObject(ASOT_LIST, NULL)
 #define FreeList(list) FreeSysObject(ASOT_LIST, list)
 #else
+#include <clib/alib_protos.h>
+
 static struct List *AllocList(void) {
   struct List *list;
   list = AllocMem(sizeof(*list), MEMF_PUBLIC|MEMF_CLEAR);
   if (list != NULL) {
-    NEWLIST(list);
+    NewList(list);
   }
   return list;
 }
@@ -85,7 +87,14 @@ struct List *ClickTabsA(STRPTR *array) {
 
 void FreeClickTabs(struct List *list) {
   if (list != NULL) {
+#ifdef __AMIGAOS4__
     FreeClickTabList(list);
+#else
+    struct Node *node;
+    while ((node = RemHead(list))) {
+      FreeClickTabNode(node);
+    }
+#endif
     FreeList(list);
   }
 }
@@ -145,18 +154,4 @@ struct List *BrowserNodes2(STRPTR *array1, STRPTR *array2) {
 void FreeBrowserNodes2(struct List *list) {
   FreeBrowserNodes(list);
 }
-
-#ifndef __AMIGAOS4__
-struct List *ChooserLabels(STRPTR arg1, ...) {
-  return ChooserLabelsA(&arg1);
-}
-
-struct List *ClickTabs(STRPTR arg1, ...) {
-  return ClickTabsA(&arg1);
-}
-
-struct List *BrowserNodes(STRPTR arg1, ...) {
-  return BrowserNodesA(&arg1);
-}
-#endif
 
