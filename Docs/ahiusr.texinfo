@@ -263,8 +263,8 @@ For @sc{Ahi} release @value{ahiver}. Document version @value{docver}.
 
 Copyright @copyright{} 1994-2005 Martin Blom
 
-The latest release of @sc{Ahi} can always be found at
-@url{http://www.lysator.liu.se/~lcs/ahi.html}. 
+Releases of @sc{Ahi} for AmigaOS 3 are on Aminet.  The source code is
+at @url{https://github.com/mheyer32/AHI}.
 
 @menu
 * Overview::                    Brief introduction
@@ -894,10 +894,18 @@ the system is rebooted, the last saved specifications will be loaded.
 
 @end table
 
-Note that the preferences program requires either @code{bgui.library}
-version 41 @footnote{@dfn{BGUI} is Copyright © 1996-1997 Ian J.  Einman} or
-@dfn{MUI} version 3.8 @footnote{@dfn{MUI} is Copyright © 1992-1997 Stefan
-Stuntz}
+@cindex MUI
+@cindex ReAction
+@cindex ClassAct
+
+The preferences editor comes with two user interfaces.
+@file{AHI_MUI} needs @dfn{MUI} 3.8 or later @footnote{@dfn{MUI} is
+Copyright © 1992-1997 Stefan Stuntz}.  @file{AHI_ReAction} needs the
+ReAction classes of OS 3.2 or OS 3.5/3.9, or ClassAct 2.  Both have the
+same pages, menus and settings, and both use the same settings files,
+@file{ENV:Sys/ahi.prefs} and @file{ENVARC:Sys/ahi.prefs}.  The installer
+copies one of them as @file{SYS:Prefs/AHI} (@pxref{Using the
+installer}).
 
 @menu
 * Menus::                       
@@ -1071,7 +1079,9 @@ On slow processors (like anything below a MC68040) echo can take so much
 CPU power that it becomes unusable, and can therefore be disabled.  As an
 alternative, echo can be done @samp{Fast}, which means that the parameters
 will be twisted in order to gain speed.  The result may not be what the
-composer or programmer wanted, but at least it's echo.
+composer or programmer wanted, but at least it's echo.  With
+@file{ahi.device} version 5 or later, this setting is disabled in the
+editor and has no effect.
 
 @cindex Surround sound, enable/disable
 
@@ -1079,7 +1089,8 @@ composer or programmer wanted, but at least it's echo.
 In modes that use multiplication tables (the so-called ``fast'' modes) all
 surround sounds have to be mixing without using tables.  In order to make
 mixing as fast as possible, surround sounds can be forced to ordinary ones
-by disabling them.
+by disabling them.  With @file{ahi.device} version 5 or later, this
+setting is disabled in the editor and has no effect.
 
 @cindex Master volume, clipping
 @cindex Clipping, master volume
@@ -1089,7 +1100,9 @@ Normally, the ``Master volume'' feature of AHI can make the output heavily
 distorted if set too high.  Turning ``clipping'' on can reduce the
 distortion, but will---in the current implementation---use 128 kB of extra
 memory.  Note that the so-called ``HiFi'' modes are not affected by this
-switch (@pxref{The Mode Descriptors}).
+switch (@pxref{The Mode Descriptors}).  @file{ahi.device} version 5 and
+later always clip; with these versions, this setting is disabled in the
+editor and has no effect.
 
 @cindex CPU usage limit
 
@@ -1182,17 +1195,17 @@ AUDIO:PRIORITY/1/VOLUME/50
 The full template for reading is:
 
 @example
-B=BITS/K/N,@-C=CHANNELS/K/N,@-F=FREQUENCY/K/N,@-T=TYPE/K,@-L=LENGTH/K/N,@-
-S=SECONDS/K/N,@-BUF=BUFFER/K/N,@-UNIT/K/N
+B=BITS/K/N,C=CHANNELS/K/N,F=FREQUENCY/K/N,T=TYPE/K,L=LENGTH/K/N,
+S=SECONDS/K/N,BUF=BUFFER/K/N,UNIT/K/N
 @end example
 
 
 The full template for writing is:
 
 @example
-B=BITS/K/N,@-C=CHANNELS/K/N,@-F=FREQUENCY/K/N,@-T=TYPE/K,@-V=VOLUME/K/N,@-
-P=POSITION/K/N,@-PRI=PRIORITY/K/N,@-L=LENGTH/K/N,@-S=SECONDS/K/N,@-
-BUF=BUFFER/K/N,@-UNIT/K/N
+B=BITS/K/N,C=CHANNELS/K/N,F=FREQUENCY/K/N,T=TYPE/K,V=VOLUME/K/N,
+P=POSITION/K/N,PRI=PRIORITY/K/N,L=LENGTH/K/N,S=SECONDS/K/N,
+BUF=BUFFER/K/N,UNIT/K/N
 @end example
 
 @samp{BITS} can be one of 8, 16 or 32.  @samp{CHANNELS} can be either 1 for
@@ -1288,8 +1301,13 @@ uncompressed @dfn{IFF-AIFC}, 16 bit stereo at 44.1 kHz.
 @cindex Wavetools
 
 @sc{Ahi} uses a set of hardware drivers for each sound card.  This means
-that it's easy to add support for new sound cards as they appear.  At the
-time of writing, the following sound cards are supported:
+that it's easy to add support for new sound cards as they appear.  This
+archive has three drivers: @file{paula.audio} for Paula, the built-in
+sound chip, @file{filesave.audio}, which saves the sound to a file, and
+@file{void.audio}, which discards it.  Drivers for the following sound
+hardware have been released separately, by their authors or with earlier
+@sc{Ahi} releases.  Not all of them are for AmigaOS 3 on a 68k
+processor.
 
 @itemize @bullet
 @item
@@ -1353,7 +1371,9 @@ and are named as @file{<name>.audio}.  They are actually libraries, in
 spite of being located under the @file{DEVS:} assign, and will be flushed
 out from memory when not in use and the system needs more RAM.  Many of the
 drivers require additional files; see below.  These extra files are not
-delivered with @sc{Ahi}.
+delivered with @sc{Ahi}.  Of the drivers below, only
+@file{filesave.audio}, @file{paula.audio} and @file{void.audio} are in
+this archive.
 
 @table @code
 
@@ -1361,9 +1381,7 @@ delivered with @sc{Ahi}.
 Requires @code{concierto.library}.
 
 @item delfina.audio
-Requires @code{delfina.library} version 4 or greater @footnote{The latest
-version of the Delfina software can be found at Petsoff Limited
-Partnership's WWW page:  @url{http://www.sci.fi/~petsoff}.}.
+Requires @code{delfina.library} version 4 or greater.
 
 
 @cindex AHIemu10kxRecordBufferSize variable
@@ -1395,20 +1413,23 @@ Copy ENV:AHIemu10kxRecordBufferSize ENVARC:
 @end example
 
 
+@cindex Filesave driver
+
+@item filesave.audio
+Saves the sound to a file instead of playing it.  The mode names the
+file format: 8SVX, AIFF, AIFC, Studio 16 or WAV.
+
 @item maestropro.audio
 Requires @code{maestix.library} version 40.10 or greater @footnote{
-@code{maestix.library} is available from AmiNet, for example @*
-@url{ftp://ftp.germany.aminet.org/pub/aminet/util/libs/Maestix.lha}.}.  For
+@code{maestix.library} is available from Aminet: @*
+@url{http://aminet.net/driver/audio/Maestix.lha}.}.  For
 more information about this driver as well as the most recent version of
 @code{maestix.library}, please visit the author's WWW page @footnote{
 Richard Körber's WWW page:  @url{http://www.is-koeln.de/einwohner/shred}.}.
 
 
 @item melody.audio
-Requires @code{melodympeg.device} version 1.40 or greater @footnote{
-@code{melodympeg.device} and the latest version of this driver can be found
-at the Kato Development Group's WWW page:
-@url{http://home.pages.de/~kato}.}.
+Requires @code{melodympeg.device} version 1.40 or greater.
 
 
 @cindex CyberSound
@@ -1420,10 +1441,12 @@ at the Kato Development Group's WWW page:
 On startup, the file
 @file{ENV:CyberSound/SoundDrivers/14Bit_Calibration} is read and used
 for the 14 bit DAC calibration. This file can be created by using
-Christian Buchner's CyberSound calibration tool, which is available
-from
-@url{http://www.lysator.liu.se/~lcs/files/ahi/extras/CyberSound.lha},
-among other places.
+Christian Buchner's CyberSound calibration tool.
+
+This archive has two builds of @file{paula.audio}: @file{paula.audio.000}
+for the 68000 and 68010, and @file{paula.audio.020} for the 68020 and
+later processors (@pxref{CPU builds}).  Install the one for your
+processor as @file{DEVS:AHI/paula.audio}.
 
 The 14 bit modes cannot be used for recording, but the 8 bit modes
 supports both generic parallel port samplers as well as both the Aura
@@ -1546,8 +1569,8 @@ multitasking disabled.
 
 @item toccata.audio
 Requires @code{toccata.library} version 12 or greater @footnote{
-@code{toccata.library} is available from AmiNet, for example @*
-@url{ftp://ftp.germany.aminet.org/pub/aminet/util/libs/toclib12.lha}.}.
+@code{toccata.library} is available from Aminet: @*
+@url{http://aminet.net/util/libs/toclib12.lha}.}.
 This driver also reads the environment variables @file{AHItoccataNoTask}
 and @file{AHItoccataIrqSize}.  If @file{AHItoccataNoTask} is set to
 @samp{1}, all mixing will be done in a @dfn{Software Interrupt} which means
@@ -1588,6 +1611,12 @@ than the default.
 Please note that this driver is used for both the DraCo Motion and the
 Toccata.
 
+@cindex Void driver
+
+@item void.audio
+An example driver that discards the sound it is given.  It cannot
+record.  Its only mode is @samp{VOID:HiFi 32 bit mono}.
+
 @item wavetools.audio
 Requires @code{dad_audio.device}.
 
@@ -1609,7 +1638,9 @@ the internal mode database.
 
 @cindex Audio modes, overview
 
-The following modes are available for most drivers:
+Modes whose names contain @samp{HiFi} are HiFi modes.  All other modes
+are LoFi modes, which mix to 16-bit output.  The following modes are
+available for most drivers:
 
 @table @samp
 
@@ -1645,24 +1676,15 @@ CPU cycles than the ``stereo'' mode.
 @item  Fast mono
 @itemx Fast stereo
 @itemx Fast stereo++
-``Fast'' modes take some shortcuts in order to reduce the CPU usage.  For 8
-bit samples, multiplication tables will be used, which speeds up mixing by
-magnitudes and still gives the same quality with the exception of volume
-levels---instead of 256 levels only 32 are available.  The disadvantage of
-multiplication tables is that they require a fair amount of free RAM.  For
-16 bit samples, the shortcuts are a bit more crude:  the volume of each
-sound will be rounded to a power of 2 before it's played.  This means that
-a 16 bit sound will only be played at volume levels of 100%, 50%, 25%,
-12.5% etc.  If surround sounds are played, the normal (not ``fast'') mixing
-routines will be used.  You can use the preferences program
-(@pxref{Advanced settings}) to disable surround sounds for ``fast'' modes.
-
-``Fast'' modes are useful if you wish to use as little CPU power as
-possible, but don't mind spending some memory to reach that goal.  They are
-also very useful when playing 16 bit audio streams---from a sample or MPEG
-player, for example---since that usually doesn't involve volume scaling
-and frequency recalculation. However, if used for playing streams, make
-sure the mixing frequency is the same as the stream frequency!
+Mode files written for @sc{Ahi} 4, including @file{PAULA}, also
+describe ``Fast'' modes.  In @sc{Ahi} 4 these modes mixed 8 bit samples
+with multiplication tables, with 32 instead of 256 volume levels, and
+rounded the volume of 16 bit samples to a power of 2.
+@file{ahi.device} 6 skips the ``Fast'' modes, so they are not listed in
+audio mode requesters or in the preferences editor.  Its LoFi stereo
+modes, and with the 68000 build also its LoFi mono modes, mix 8 bit
+samples through lookup tables and 16 bit samples with one multiplication
+per sample, without reducing the volume precision.
 
 
 @cindex HiFi Mono (audio mode)
@@ -1683,11 +1705,15 @@ volume with clipping automatically (@pxref{Advanced settings}).
 @dfn{modules}, for example---and want the best possible quality @sc{Ahi}
 has to offer.
 
+A 68000 cannot mix ``HiFi'' modes in real time.  On a 68000 or 68010,
+use the LoFi modes (@pxref{CPU builds}).
+
 
 @cindex HiFi 7.1 (audio mode)
 
 @item  HiFi 7.1
-``HiFi 7.1'' modes can be used by movie players or audio editors.
+``HiFi 7.1'' modes can be used by movie players or audio editors.  The
+68000 build of @file{ahi.device} cannot use them.
 
 @end table
 
