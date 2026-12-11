@@ -171,13 +171,21 @@ _AHI_SetVol ( UWORD                    channel,
     cd->cd_DelayedVolumeLeft  = cd->cd_NextVolumeLeft;
     cd->cd_DelayedVolumeRight = cd->cd_NextVolumeRight;
 
-    SelectAddRoutine( cd->cd_DelayedVolumeLeft,
-                      cd->cd_DelayedVolumeRight, 
-                      cd->cd_DelayedType, 
-                      audioctrl,
-                     &cd->cd_DelayedScaleLeft,
-                     &cd->cd_DelayedScaleRight, 
-         (ADDFUNC**) &cd->cd_DelayedAddRoutine );
+    /* The selection depends only on the volumes and the type. */
+    if( cd->cd_DelayedType == cd->cd_NextType )
+    {
+      cd->cd_DelayedScaleLeft  = cd->cd_NextScaleLeft;
+      cd->cd_DelayedScaleRight = cd->cd_NextScaleRight;
+      cd->cd_DelayedAddRoutine = cd->cd_NextAddRoutine;
+    }
+    else
+      SelectAddRoutine( cd->cd_DelayedVolumeLeft,
+                        cd->cd_DelayedVolumeRight,
+                        cd->cd_DelayedType,
+                        audioctrl,
+                       &cd->cd_DelayedScaleLeft,
+                       &cd->cd_DelayedScaleRight,
+           (ADDFUNC**) &cd->cd_DelayedAddRoutine );
 
     /* Enable anti-click routine */
     cd->cd_AntiClickCount = audioctrl->ac.ahiac_AntiClickSamples;
@@ -511,13 +519,22 @@ _AHI_SetSound ( UWORD                    channel,
       cd->cd_DelayedType          = cd->cd_NextType;
       cd->cd_DelayedSoundOK       = cd->cd_NextSoundOK;
 
-      SelectAddRoutine( cd->cd_DelayedVolumeLeft,
-                        cd->cd_DelayedVolumeRight,
-                        cd->cd_DelayedType,
-                        audioctrl,
-                       &cd->cd_DelayedScaleLeft,
-                       &cd->cd_DelayedScaleRight,
-           (ADDFUNC**) &cd->cd_DelayedAddRoutine );
+      /* The selection depends only on the volumes and the type. */
+      if( cd->cd_DelayedVolumeLeft == cd->cd_NextVolumeLeft
+          && cd->cd_DelayedVolumeRight == cd->cd_NextVolumeRight )
+      {
+        cd->cd_DelayedScaleLeft  = cd->cd_NextScaleLeft;
+        cd->cd_DelayedScaleRight = cd->cd_NextScaleRight;
+        cd->cd_DelayedAddRoutine = cd->cd_NextAddRoutine;
+      }
+      else
+        SelectAddRoutine( cd->cd_DelayedVolumeLeft,
+                          cd->cd_DelayedVolumeRight,
+                          cd->cd_DelayedType,
+                          audioctrl,
+                         &cd->cd_DelayedScaleLeft,
+                         &cd->cd_DelayedScaleRight,
+             (ADDFUNC**) &cd->cd_DelayedAddRoutine );
 
       cd->cd_DelayedSamples = CalcSamples( cd->cd_DelayedAdd,
                                            cd->cd_DelayedType,

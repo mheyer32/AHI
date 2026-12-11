@@ -2,8 +2,9 @@
 Changes since last release
 ¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯
     * Faster LoFi stereo mixing of 8-bit samples and, on the 68000 and
-      68010, of 16-bit samples and of all mono modes, without reducing
-      volume precision. Unity master volume avoids unnecessary scaling.
+      68010, of 16-bit samples and of 8-bit and 16-bit samples in LoFi
+      mono modes, without reducing volume precision. Unity master volume
+      avoids unnecessary scaling.
 
     * A disabled CPU limit no longer reads the timer in every mixing
       interrupt.

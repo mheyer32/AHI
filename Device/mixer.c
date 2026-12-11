@@ -311,13 +311,20 @@ SelectAddRoutine ( Fixed     VolumeLeft,
   // This version only cares about the sample format and does not use any
   // optimized add-routines.
 
-  // Scale the volume
+  // Scale the volume. The factors cancel when the master volume matches
+  // the channels per hardware channel, as in device mode at 0 dB; the
+  // multiplication and division would cost a 68000 two library calls.
 
-  VolumeLeft  = VolumeLeft  * (audioctrl->ahiac_MasterVolume >> 8) / 
-                              (audioctrl->ahiac_Channels2 << 8);
+  {
+    LONG master  = audioctrl->ahiac_MasterVolume >> 8;
+    LONG divisor = audioctrl->ahiac_Channels2 << 8;
 
-  VolumeRight = VolumeRight * (audioctrl->ahiac_MasterVolume >> 8) / 
-                              (audioctrl->ahiac_Channels2 << 8);
+    if( master != divisor )
+    {
+      VolumeLeft  = VolumeLeft  * master / divisor;
+      VolumeRight = VolumeRight * master / divisor;
+    }
+  }
 
   // First, select HiFi or LoFi...
 
@@ -757,8 +764,10 @@ SelectAddRoutine ( Fixed     VolumeLeft,
 #if defined(__mc68000__)
 /* Find the table path of the channel's routine: LoFi routines whose
    forward segments mix through tables, when their tables were allocated.
-   Other routines get a frame size of zero and keep the routine. */
-static void
+   Other routines get a frame size of zero and keep the routine. This runs
+   only when the routine changes; inlined, it costs the mixing loops
+   registers. */
+static void __attribute__((noinline))
 TableClass( struct AHIPrivAudioCtrl *audioctrl, struct AHIChannelData *cd )
 {
   APTR routine = cd->cd_AddRoutine;
