@@ -35,7 +35,7 @@ HAVE_ASMIO      = @HAVE_ASMIO@
 SUBDIRS		= Device Filesave
 
 ifeq ($(strip $(host)),m68k-unknown-amigaos)
-SUBDIRS		+= Paula
+SUBDIRS		+= Paula Void
 endif
 
 
@@ -75,7 +75,7 @@ maintainer-clean: distclean
 bindist:
 	@for i in $(SUBDIRS); do (cd $$i && $(MAKE) $(MFLAGS) $@) || exit; done
 	$(INSTALL) -d $(DRIVERDIR) 
-	for d in $(sort $(SUBDIRS) Paula Toccata Void Wavetools); do \
+	for d in $(sort $(SUBDIRS) Common EMU10kx Paula Toccata Void Wavetools); do \
 	  cd $(srcdir) && find $${d} -type f -and -not -path '*CVS*' \
 	    -exec $(INSTALL_DATA) -D {} $(DRIVERDIR)/{} \; ; \
 	done
