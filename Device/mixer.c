@@ -155,9 +155,6 @@ InitMixroutine( struct AHIPrivAudioCtrl *audioctrl )
 
   audioctrl->ahiac_MixTables = NULL;
   audioctrl->ahiac_NextMixTable = 0;
-#ifdef AHI_MIX_LONG_TABLES
-  audioctrl->ahiac_MixLongTables = NULL;
-#endif
   if( audioctrl->ahiac_ChannelDatas == NULL
       || audioctrl->ahiac_SoundDatas == NULL )
     return FALSE;
@@ -167,12 +164,6 @@ InitMixroutine( struct AHIPrivAudioCtrl *audioctrl )
     audioctrl->ahiac_MixTables = AHIAllocVec(
         2UL * audioctrl->ac.ahiac_Channels * sizeof( struct AHIMixTable ),
         data_flags );
-#ifdef AHI_MIX_LONG_TABLES
-  if( MixBackend == MB_NATIVE && TABLE_BUFFER( audioctrl->ac.ahiac_BuffType ) )
-    audioctrl->ahiac_MixLongTables = AHIAllocVec(
-        2UL * audioctrl->ac.ahiac_Channels * sizeof( struct AHIMixLongTable ),
-        data_flags );
-#endif
 #endif
 
   // Now link the list and fill in the channel number for each structure.
@@ -183,9 +174,6 @@ InitMixroutine( struct AHIPrivAudioCtrl *audioctrl )
     struct AHIChannelData *cd;
     struct AHISoundData   *sd;
     int                    i;
-#ifdef AHI_MIX_LONG_TABLES
-    struct AHIChannelData *table_cd;
-#endif
 
     cd = audioctrl->ahiac_ChannelDatas;
 
@@ -207,19 +195,6 @@ InitMixroutine( struct AHIPrivAudioCtrl *audioctrl )
 
     // Clear the last link;
     cd->cd_Succ = NULL;
-
-#ifdef AHI_MIX_LONG_TABLES
-    if( audioctrl->ahiac_MixLongTables != NULL )
-    {
-      table_cd = audioctrl->ahiac_ChannelDatas;
-
-      for( i = 0; i < audioctrl->ac.ahiac_Channels; i++ )
-      {
-        table_cd[i].cd_LeftLongTable = &audioctrl->ahiac_MixLongTables[2 * i];
-        table_cd[i].cd_RightLongTable = &audioctrl->ahiac_MixLongTables[2 * i + 1];
-      }
-    }
-#endif
 
 
     sd = audioctrl->ahiac_SoundDatas;
@@ -279,11 +254,6 @@ CleanUpMixroutine( struct AHIPrivAudioCtrl *audioctrl )
 
   AHIFreeVec( audioctrl->ahiac_MixTables );
   audioctrl->ahiac_MixTables = NULL;
-
-#ifdef AHI_MIX_LONG_TABLES
-  AHIFreeVec( audioctrl->ahiac_MixLongTables );
-  audioctrl->ahiac_MixLongTables = NULL;
-#endif
 }
 
 
@@ -762,8 +732,9 @@ SelectAddRoutine ( Fixed     VolumeLeft,
 
 
 #if defined(__mc68000__)
-#ifdef AHI_MIX_LONG_TABLES
-/* The muls.w helpers of each 16-bit routine, in the cd_TableMul order. */
+#ifdef AHI_MIX_WORD_MULS
+/* The muls.w helpers of each 16-bit routine: Add and Write for gains that
+   fit a WORD, then for gains from 0x8000 to 0x17fff. */
 static const APTR WordStereoMul[4] = {
   (APTR) AddLofiWordStereoMul, (APTR) WriteLofiWordStereoMul,
   (APTR) AddLofiWordStereoMulHigh, (APTR) WriteLofiWordStereoMulHigh
@@ -772,7 +743,6 @@ static const APTR WordsStereoMul[4] = {
   (APTR) AddLofiWordsStereoMul, (APTR) WriteLofiWordsStereoMul,
   (APTR) AddLofiWordsStereoMulHigh, (APTR) WriteLofiWordsStereoMulHigh
 };
-#ifdef AHI_MIX_MONO_TABLES
 static const APTR WordMonoMul[4] = {
   (APTR) AddLofiWordMonoMul, (APTR) WriteLofiWordMonoMul,
   (APTR) AddLofiWordMonoMulHigh, (APTR) WriteLofiWordMonoMulHigh
@@ -781,11 +751,13 @@ static const APTR WordsMonoMul[4] = {
   (APTR) AddLofiWordsMonoMul, (APTR) WriteLofiWordsMonoMul,
   (APTR) AddLofiWordsMonoMulHigh, (APTR) WriteLofiWordsMonoMulHigh
 };
-#endif
 
-/* Gains the muls.w helpers take: a WORD, or 0x8000 to 0x17fff (or 0). */
+/* Gains the muls.w helpers take: a WORD on both sides, or 0x8000 to
+   0x17fff on each audible side. */
 #define WORD_GAIN( g ) ( (ULONG) (g) + 0x8000UL < 0x10000UL )
 #define HIGH_GAIN( g ) ( (g) == 0 || (ULONG) (g) - 0x8000UL < 0x10000UL )
+#define MUL_GAINS( l, r ) ( ( WORD_GAIN( l ) && WORD_GAIN( r ) ) \
+                            || ( HIGH_GAIN( l ) && HIGH_GAIN( r ) ) )
 #endif
 
 /* Find the table path of the channel's routine: LoFi routines whose
@@ -832,41 +804,32 @@ TableClass( struct AHIPrivAudioCtrl *audioctrl, struct AHIChannelData *cd )
     }
 #endif
   }
-#ifdef AHI_MIX_LONG_TABLES
-  if( cd->cd_TableFrame == 0 && audioctrl->ahiac_MixLongTables != NULL )
+#ifdef AHI_MIX_WORD_MULS
+  /* 16-bit sources need no table; they follow the byte tables' switch. */
+  if( cd->cd_TableFrame == 0 && audioctrl->ahiac_MixTables != NULL )
   {
     cd->cd_TableWords = TRUE;
     if( routine == (APTR) AddLofiWordStereo )
     {
       cd->cd_TableFrame = 2;
-      cd->cd_TableAdd = (APTR) AddLofiWordStereoTable;
-      cd->cd_TableWrite = (APTR) WriteLofiWordStereoTable;
       cd->cd_TableMul = WordStereoMul;
     }
     else if( routine == (APTR) AddLofiWordsStereo )
     {
       cd->cd_TableFrame = 4;
-      cd->cd_TableAdd = (APTR) AddLofiWordsStereoTable;
-      cd->cd_TableWrite = (APTR) WriteLofiWordsStereoTable;
       cd->cd_TableMul = WordsStereoMul;
     }
-#ifdef AHI_MIX_MONO_TABLES
     else if( routine == (APTR) AddLofiWordMono )
     {
       cd->cd_TableFrame = 2;
       cd->cd_TableSingle = TRUE;
-      cd->cd_TableAdd = (APTR) AddLofiWordMonoTable;
-      cd->cd_TableWrite = (APTR) WriteLofiWordMonoTable;
       cd->cd_TableMul = WordMonoMul;
     }
     else if( routine == (APTR) AddLofiWordsMono )
     {
       cd->cd_TableFrame = 4;
-      cd->cd_TableAdd = (APTR) AddLofiWordsMonoTable;
-      cd->cd_TableWrite = (APTR) WriteLofiWordsMonoTable;
       cd->cd_TableMul = WordsMonoMul;
     }
-#endif
     else
       cd->cd_TableWords = FALSE;
   }
@@ -951,43 +914,24 @@ AddChannelSamples( struct AHIPrivAudioCtrl *audioctrl,
 
         if( cd->cd_TableWords )
         {
-#ifdef AHI_MIX_LONG_TABLES
-          struct AHIMixLongTable *left_table = cd->cd_LeftLongTable;
-          struct AHIMixLongTable *right_table = cd->cd_RightLongTable;
-
-          /* One muls.w per sample costs less than two LONG lookups. Gains
-             from 0x8000 are multiplied less 0x10000, and the helpers add
-             the sample back; a silent side takes either form. */
-          ULONG mul = WORD_GAIN( left ) && WORD_GAIN( right )
-                      ? 0 : ( HIGH_GAIN( left ) && HIGH_GAIN( right ) ? 2 : 4 );
-
-          if( mul != 4 )
+#ifdef AHI_MIX_WORD_MULS
+          /* One muls.w per sample. Gains from 0x8000 are multiplied less
+             0x10000, and the helpers add the sample back; a silent side
+             takes either form. Other gains keep the routine, and Mix()
+             does not initialize through them. */
+          if( MUL_GAINS( left, right ) )
           {
+            ULONG high = !( WORD_GAIN( left ) && WORD_GAIN( right ) );
             WORD gains[2];
 
-            gains[0] = (WORD) ( (ULONG) left - ( mul ? 0x10000UL : 0 ) );
-            gains[1] = (WORD) ( (ULONG) right - ( mul ? 0x10000UL : 0 ) );
+            gains[0] = (WORD) ( (ULONG) left - ( high ? 0x10000UL : 0 ) );
+            gains[1] = (WORD) ( (ULONG) right - ( high ? 0x10000UL : 0 ) );
             return ((LONG (*)( LONG, const WORD *, const WORD *, const WORD *,
                                void **, Fixed64, Fixed64 *, LONG ))
-                    cd->cd_TableMul[mul + ( initialize ? 1 : 0 )])(
+                    cd->cd_TableMul[2 * high + ( initialize ? 1 : 0 )])(
                 samples, &gains[0], &gains[1],
                 cd->cd_DataStart, dst, cd->cd_Add, &cd->cd_Offset, channels );
           }
-
-          if( left_table->scale != left )
-          {
-            BuildMixLongTable( left_table->samples, left );
-            left_table->scale = left;
-          }
-          if( right_table->scale != right )
-          {
-            BuildMixLongTable( right_table->samples, right );
-            right_table->scale = right;
-          }
-          return ((LONG (*)( LONG, const LONG *, const LONG *, const WORD *,
-                             void **, Fixed64, Fixed64 *, LONG )) helper)(
-              samples, left_table->samples + 128, right_table->samples + 128,
-              cd->cd_DataStart, dst, cd->cd_Add, &cd->cd_Offset, channels );
 #endif
         }
         else
@@ -1054,11 +998,7 @@ Mix( struct Hook*             unused_Hook,
 
 #if defined(__mc68000__)
   if( MixBackend == MB_NATIVE
-      && ( audioctrl->ahiac_MixTables != NULL
-#ifdef AHI_MIX_LONG_TABLES
-           || audioctrl->ahiac_MixLongTables != NULL
-#endif
-         )
+      && audioctrl->ahiac_MixTables != NULL
       && TABLE_BUFFER( audioctrl->ac.ahiac_BuffType )
       && audioctrl->ahiac_WetList != NULL )
     unwritten = buffer_start;
@@ -1215,6 +1155,10 @@ Mix( struct Hook*             unused_Hook,
               frame = TableFrameSize( audioctrl, cd );
               TableGains( cd, &left, &right );
               if( frame != 0 && ( left != 0 || right != 0 )
+#ifdef AHI_MIX_WORD_MULS
+                  /* Other gains leave 16-bit sources to the routine. */
+                  && ( !cd->cd_TableWords || MUL_GAINS( left, right ) )
+#endif
                   && !( source < (ULONG) buffer_end
                         && source
                              + frame * ( (ULONG) (cd->cd_LastOffset >> 32) + 1 )

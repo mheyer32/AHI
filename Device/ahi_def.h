@@ -103,11 +103,11 @@ struct AHISoundData
   ULONG   sd_Length;
 };
 
-/* The 68000 and 68010 C backend mixes 16-bit sources through LONG tables,
+/* The 68000 and 68010 C backend mixes 16-bit sources with muls.w helpers,
    and mono output through tables as well. */
 #if defined(__mc68000__) && !defined(__mc68020__) && !defined(__mc68030__) && \
     !defined(__mc68040__) && !defined(__mc68060__)
-#define AHI_MIX_LONG_TABLES 1
+#define AHI_MIX_WORD_MULS 1
 #define AHI_MIX_MONO_TABLES 1
 #endif
 
@@ -214,11 +214,9 @@ struct AHIChannelData
   UWORD   cd_TableFrame;
   UBYTE   cd_TableWords;
   UBYTE   cd_TableSingle;
-#ifdef AHI_MIX_LONG_TABLES
-  struct AHIMixLongTable *cd_LeftLongTable;
-  struct AHIMixLongTable *cd_RightLongTable;
-  /* 16-bit helpers for gains that fit a WORD: Add, Write, and both again
-     for gains from 0x8000. */
+#ifdef AHI_MIX_WORD_MULS
+  /* 16-bit helpers, Add and Write: gains from -0x8000 to 0x7fff, then
+     0x8000 to 0x17fff. */
   const APTR *cd_TableMul;
 #endif
 };
@@ -267,9 +265,6 @@ struct AHIPrivAudioCtrl
   struct AHIsubIFace*        ahiac_IAHIsub;
   #endif
   struct AHIMixTable*         ahiac_MixTables;
-#ifdef AHI_MIX_LONG_TABLES
-  struct AHIMixLongTable*        ahiac_MixLongTables;
-#endif
   ULONG                      ahiac_NextMixTable;
 };
 

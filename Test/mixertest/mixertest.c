@@ -266,11 +266,7 @@ void FixtureFreeVec(APTR memory)
 
 static int allocation_tests(void)
 {
-#ifdef AHI_MIX_LONG_TABLES
-  const unsigned failures = 5;        /* the LONG pool is allocated last */
-#else
   const unsigned failures = 4;
-#endif
   unsigned failure;
   for(failure = 0; failure < failures; ++failure)
   {
@@ -311,8 +307,9 @@ static int allocation_tests(void)
         printf("FAIL allocation fallback %u\n", failure);
         return 1;
       }
-#ifdef AHI_MIX_LONG_TABLES
-      /* Without the LONG pool a 16-bit source keeps the configured routine. */
+#ifdef AHI_MIX_WORD_MULS
+      /* A 16-bit source mixes alike with muls.w and, without the pool,
+         with the configured routine. */
       {
         static WORD wide[16] = {300,-300,32767,-32768,9,-9,5,-5};
         struct AHIChannelData *word = &ac.ahiac_ChannelDatas[1];
@@ -323,8 +320,8 @@ static int allocation_tests(void)
         memset(original, 0, sizeof original);
         memset(optimized, 0, sizeof optimized);
         word->cd_AddRoutine = (APTR)AddLofiWordStereo;
-        word->cd_ScaleLeft = 0x12000;
-        word->cd_ScaleRight = 0x56000;
+        word->cd_ScaleLeft = 0x1200;
+        word->cd_ScaleRight = 0x5600;
         word->cd_DataStart = wide;
         word->cd_Add = (Fixed64)1 << 32;
         AddLofiWordStereo(8, word->cd_ScaleLeft, word->cd_ScaleRight,
@@ -332,8 +329,7 @@ static int allocation_tests(void)
         if(AddChannelSamples(&ac, word, 8, &d, FALSE, FALSE) != 8 ||
            word->cd_Offset != wphase ||
            memcmp(original, optimized, sizeof original) ||
-           (word->cd_LeftLongTable != NULL) != (ac.ahiac_MixLongTables != NULL) ||
-           (word->cd_RightLongTable != NULL) != (ac.ahiac_MixLongTables != NULL))
+           word->cd_TableWords != (ac.ahiac_MixTables != NULL))
         {
           printf("FAIL allocation word fallback %u\n", failure);
           return 1;
@@ -749,12 +745,9 @@ static int initialization_tests(void)
 {
   static BYTE wave[16] = {64,-64,32,-32,1,127,-128,0,9,-9,4,-4,2,-2,7,-7};
   static WORD wide[16] = {300,-300,32767,-32768,9,-9,5,-5};
-#ifdef AHI_MIX_LONG_TABLES
-  static struct AHIMixLongTable init_long[2];
-#endif
   unsigned scenario, pass, channel;
 #ifdef AHI_MIX_MONO_TABLES
-  for(scenario = 0; scenario < 28; ++scenario)
+  for(scenario = 0; scenario < 29; ++scenario)
 #else
   for(scenario = 0; scenario < 25; ++scenario)
 #endif
@@ -782,15 +775,6 @@ static int initialization_tests(void)
       a->ahiac_BuffSizeNow = (scenario == 16 ? 96 : 48) + 13;
       a->ahiac_SetMasterVolume = 0x10000;
       a->ahiac_MixTables = pass && scenario != 14 ? tables : NULL;
-#ifdef AHI_MIX_LONG_TABLES
-      if(pass && (scenario == 25 || scenario == 27))
-      {
-        memset(init_long, 0, sizeof init_long);
-        a->ahiac_MixLongTables = init_long;
-        first->cd_LeftLongTable = &init_long[0];
-        first->cd_RightLongTable = &init_long[1];
-      }
-#endif
       a->ahiac_WetList = first;
       a->ahiac_DryList = &cd[pass][2];
       first->cd_Succ = &cd[pass][1];
@@ -913,6 +897,14 @@ static int initialization_tests(void)
             first->cd_AddRoutine = first->cd_NextAddRoutine = (APTR)AddLofiWordsMono;
             first->cd_ScaleRight = first->cd_NextScaleRight = 0x900;
           }
+          break;
+        case 28:
+          /* A 16-bit first channel at a gain muls.w does not take: the
+             buffer is cleared and the routine adds. */
+          first->cd_Type = first->cd_NextType = AHIST_M16S;
+          first->cd_DataStart = first->cd_NextDataStart = wide;
+          first->cd_AddRoutine = first->cd_NextAddRoutine = (APTR)AddLofiWordStereo;
+          first->cd_ScaleLeft = first->cd_NextScaleLeft = 0x18000;
           break;
       }
       Mix(NULL, a, buffer);
@@ -1198,13 +1190,10 @@ static int backend_tests(void)
 }
 
 /* 8-bit stereo sources use the WORD gain tables on every 68k CPU. Where the
-   backend has no LONG multiply, 16-bit sources use muls.w for gains that
-   fit a WORD and LONG scale tables for the others.
-   Each case compares with the configured backend and checks the state the
-   table path must leave behind, so no case passes with that path disabled. */
-#ifdef AHI_MIX_LONG_TABLES
-static struct AHIMixLongTable long_cache[2];
-#endif
+   backend has no LONG multiply, 16-bit sources use muls.w for gains from
+   -0x8000 to 0x17fff and keep the configured routine for the others.
+   Each case compares with the configured backend; byte cases also check
+   the table state, so they cannot pass with that path disabled. */
 static UBYTE pair_source[4096];
 static WORD word_source[2048], words_source[2048];
 
@@ -1221,18 +1210,16 @@ static int single_routine( ADDFUNC *r )
   return r == (ADDFUNC *)AddLofiByteMono || r == (ADDFUNC *)AddLofiWordMono;
 }
 
-#ifdef AHI_MIX_LONG_TABLES
-/* Whether a 16-bit table case builds LONG tables. muls.w takes gains from
-   -0x8000 to 0x7fff on both sides, or from 0x8000 to 0x17fff on each
-   audible one. */
-static int long_tables( ADDFUNC *r, LONG gl, LONG gr )
+#ifdef AHI_MIX_WORD_MULS
+/* Whether muls.w takes a 16-bit case's gains: from -0x8000 to 0x7fff on
+   both sides, or from 0x8000 to 0x17fff on each audible one. */
+static int mul_gains( ADDFUNC *r, LONG gl, LONG gr )
 {
   LONG right = single_routine(r) ? 0 : gr;
-  int low = gl >= -0x8000 && gl <= 0x7fff && right >= -0x8000 && right <= 0x7fff;
-  int high = ( gl == 0 || ( gl >= 0x8000 && gl <= 0x17fff ) )
-             && ( right == 0 || ( right >= 0x8000 && right <= 0x17fff ) );
 
-  return !low && !high;
+  return ( gl >= -0x8000 && gl <= 0x7fff && right >= -0x8000 && right <= 0x7fff )
+         || ( ( gl == 0 || ( gl >= 0x8000 && gl <= 0x17fff ) )
+              && ( right == 0 || ( right >= 0x8000 && right <= 0x17fff ) ) );
 }
 #endif
 
@@ -1261,7 +1248,7 @@ format_case( ADDFUNC *routine, APTR src, int mode, LONG gl, LONG gr,
               && (words ? gr != 0 : (WORD) (gr >> 8) != 0);
   /* Only the forward routines have table entries. */
   int capable = routine == (ADDFUNC *)AddLofiBytesStereo
-#ifdef AHI_MIX_LONG_TABLES
+#ifdef AHI_MIX_WORD_MULS
              || routine == (ADDFUNC *)AddLofiWordStereo
              || routine == (ADDFUNC *)AddLofiWordsStereo
 #endif
@@ -1285,14 +1272,6 @@ format_case( ADDFUNC *routine, APTR src, int mode, LONG gl, LONG gr,
   memset(&ac, 0, sizeof ac);
   memset(&cd, 0, sizeof cd);
   memset(cache, 0, sizeof cache);
-#ifdef AHI_MIX_LONG_TABLES
-  memset(&long_cache, 0, sizeof long_cache);
-  long_cache[0].samples[127] = 0x12345678;
-  long_cache[1].samples[127] = 0x12345678;
-  ac.ahiac_MixLongTables = tables ? long_cache : NULL;
-  cd.cd_LeftLongTable = &long_cache[0];
-  cd.cd_RightLongTable = &long_cache[1];
-#endif
   ac.ac.ahiac_Channels = 1;
   ac.ahiac_MixTables = tables ? cache : NULL;
   cd.cd_AddRoutine = (APTR)routine;
@@ -1333,34 +1312,9 @@ format_case( ADDFUNC *routine, APTR src, int mode, LONG gl, LONG gr,
     return printf("FAIL format %s output\n", name);
   if(words)
   {
-#ifdef AHI_MIX_LONG_TABLES
-    /* Gains muls.w takes leave both tables alone. Entry 127 holds the
-       product with -1 and entry 383 that with 255; an unused table keeps
-       its canary. Every entry is checked once per gain pair and step,
-       which keeps the 68000 run short. */
-    int built = used && long_tables( routine, gl, gr );
-
-    if( ( left ? ( built ? ( long_cache[0].scale != gl ||
-                            long_cache[0].samples[127]
-                              != (LONG) (0UL - (ULONG) gl) ||
-                            long_cache[0].samples[383]
-                              != (LONG) (255UL * (ULONG) gl) )
-                          : long_cache[0].samples[127] != 0x12345678 )
-               : long_cache[0].samples[127] != 0x12345678 ) ||
-        ( right ? ( built ? ( long_cache[1].scale != gr ||
-                             long_cache[1].samples[127]
-                               != (LONG) (0UL - (ULONG) gr) ||
-                             long_cache[1].samples[383]
-                               != (LONG) (255UL * (ULONG) gr) )
-                         : long_cache[1].samples[127] != 0x12345678 )
-                : long_cache[1].samples[127] != 0x12345678 ) )
-      return printf("FAIL format %s long table state\n", name);
-    for(i = 0; count == 17 && mode == 0 && i < 384; ++i)
-      if( ( left && built && long_cache[0].samples[i]
-                       != (LONG) ((ULONG) (i - 128) * (ULONG) gl) ) ||
-          ( right && built && long_cache[1].samples[i]
-                        != (LONG) ((ULONG) (i - 128) * (ULONG) gr) ) )
-        return printf("FAIL format %s long table entry\n", name);
+#ifdef AHI_MIX_WORD_MULS
+    if(cd.cd_TableWords != (tables && capable))
+      return printf("FAIL format %s word path\n", name);
 #endif
   }
   else
@@ -1409,12 +1363,6 @@ format_large( ADDFUNC *routine, int bytes, LONG gl, LONG gr, Fixed64 add,
   memset(cache, 0, sizeof cache);
   ac.ac.ahiac_Channels = 1;
   ac.ahiac_MixTables = cache;
-#ifdef AHI_MIX_LONG_TABLES
-  memset(&long_cache, 0, sizeof long_cache);
-  ac.ahiac_MixLongTables = long_cache;
-  cd.cd_LeftLongTable = &long_cache[0];
-  cd.cd_RightLongTable = &long_cache[1];
-#endif
   cd.cd_AddRoutine = (APTR)routine;
   cd.cd_ScaleLeft = gl;
   cd.cd_ScaleRight = gr;
@@ -1431,16 +1379,8 @@ format_large( ADDFUNC *routine, int bytes, LONG gl, LONG gr, Fixed64 add,
     return printf("FAIL format %s large\n", name);
   }
   if(
-#ifdef AHI_MIX_LONG_TABLES
-     routine == (ADDFUNC *)AddLofiWordStereo
-     || routine == (ADDFUNC *)AddLofiWordsStereo
-     || routine == (ADDFUNC *)AddLofiWordMono
-     || routine == (ADDFUNC *)AddLofiWordsMono
-       /* Gains muls.w takes build no table. */
-       ? ( !long_tables( routine, gl, gr )
-           ? long_cache[0].scale != 0 || long_cache[1].scale != 0
-           : long_cache[0].scale != gl
-             || long_cache[1].scale != (single_routine(routine) ? 0 : gr) ) :
+#ifdef AHI_MIX_WORD_MULS
+     cd.cd_TableWords ? 0 :
 #endif
      cd.cd_LeftTable == NULL || cd.cd_LeftTable->gain != (WORD) (gl >> 8) ||
      ( single_routine(routine)
@@ -1494,17 +1434,12 @@ step_overlap_tests(void)
     memset(&ac, 0, sizeof ac);
     memset(&cd, 0, sizeof cd);
     memset(cache, 0, sizeof cache);
-#ifdef AHI_MIX_LONG_TABLES
-    memset(long_cache, 0, sizeof long_cache);
-    ac.ahiac_MixLongTables = long_cache;
-    cd.cd_LeftLongTable = &long_cache[0];
-    cd.cd_RightLongTable = &long_cache[1];
-#endif
     ac.ac.ahiac_Channels = 1;
     ac.ahiac_MixTables = cache;
     cd.cd_AddRoutine = (APTR)routines[s];
-    cd.cd_ScaleLeft = 0x12345;
-    cd.cd_ScaleRight = 0x6789a;
+    /* Gains the byte tables and muls.w both take. */
+    cd.cd_ScaleLeft = 0x2345;
+    cd.cd_ScaleRight = 0x789a;
     cd.cd_DataStart = data;
     cd.cd_Add = adds[k];
     cd.cd_Offset = start;
@@ -1619,8 +1554,13 @@ format_tests(void)
 
       if(format_case(routines[s], sources[s], 0, gl, gr, adds[r], counts[n],
                      FALSE, FALSE, TRUE, words, "add")) return 1;
-      /* The mixer only initializes a segment whose channel is audible. */
-      if(( table_side( gl, words )
+      /* The mixer only initializes a segment whose channel is audible,
+         and 16-bit sources only at gains muls.w takes. */
+      if(
+#ifdef AHI_MIX_WORD_MULS
+         ( !words || mul_gains(routines[s], gl, gr) ) &&
+#endif
+         ( table_side( gl, words )
            || ( !single_routine(routines[s]) && table_side( gr, words ) ) ) &&
          format_case(routines[s], sources[s], 0, gl, gr, adds[r], counts[n],
                      TRUE, FALSE, TRUE, words, "write")) return 1;

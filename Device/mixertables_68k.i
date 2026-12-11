@@ -85,7 +85,7 @@ _BuildMixTable:
 	rts
 
 	/* Single-byte sources with WORD tables keep the original byte
-	   displacements; wider frames and LONG tables need word branches. */
+	   displacements; wider frames and 16-bit sources need word branches. */
 	.macro	table_branch condition, label, kind, pair
  .if \pair == 0
   .ifc \kind,word
@@ -169,26 +169,6 @@ _BuildMixTable:
  .endif
 	.endm
 
-	/* One 16-bit sample as (scale * sample) >> 16. The table pointer
-	   addresses the product of 0: the signed high byte indexes back from
-	   it, the unsigned low byte forward, and the sample's product is
-	   (T[hi] << 8) + T[lo], of which the high word is taken. */
-	.macro	table_word_product table, destination, hi, lo, size, integer
-	table_load \hi,\size,\integer
-	ext.w	d7
-	add.w	d7,d7
-	add.w	d7,d7
-	move.l	(\table,d7.w),\destination
-	table_load \lo,\size,\integer
-	and.w	#255,d7
-	add.w	d7,d7
-	add.w	d7,d7
-	move.l	(\table,d7.w),d7
-	lsl.l	#8,\destination
-	add.l	d7,\destination
-	swap	\destination
-	.endm
-
 	/* One 16-bit sample at byte \offset of the frame, times the WORD that
 	   \table addresses, as (gain * sample) >> 16. kind mul holds the gain
 	   itself; mulhigh holds gain - 0x10000 for gains from 0x8000, whose
@@ -222,15 +202,6 @@ _BuildMixTable:
  .endif
 	.endm
 
-	/* A 16-bit sample at byte \hi (high) and \lo (low) of the frame. */
-	.macro	table_wide_product kind, table, destination, hi, lo, size, integer
- .ifc \kind,long
-	table_word_product \table,\destination,\hi,\lo,\size,\integer
- .else
-	table_mul_product \kind,\table,\destination,\hi,\size,\integer
- .endif
-	.endm
-
 	/* The frame's left sample, bytes 0 (and 1), for \table. \reload skips
 	   the load when d7 still holds the sample; \zero first clears the
 	   destination's upper word for a Write that leaves a side empty. */
@@ -245,7 +216,7 @@ _BuildMixTable:
   .endif
 	table_word \table,\destination
  .else
-	table_wide_product \kind,\table,\destination,0,1,\size,\integer
+	table_mul_product \kind,\table,\destination,0,\size,\integer
  .endif
 	.endm
 
@@ -259,10 +230,10 @@ _BuildMixTable:
    .endif
 	table_word \table,\destination
   .else
-	table_wide_product \kind,\table,\destination,0,1,\size,\integer
+	table_mul_product \kind,\table,\destination,0,\size,\integer
   .endif
  .elseif \size == 4
-	table_wide_product \kind,\table,\destination,2,3,\size,\integer
+	table_mul_product \kind,\table,\destination,2,\size,\integer
  .else
 	table_load 1,\size,\integer
 	table_index
@@ -273,7 +244,9 @@ _BuildMixTable:
  .endif
 	.endm
 
-	/* \mono output frames hold one word: the products of a frame add up. */
+	/* \mono output frames hold one word: the products of a frame add up.
+	   After the swap, a muls.w product keeps its low word in the upper
+	   half, which a Write clears. */
 	.macro	table_store_one channels, operation, kind, mono=0
  .if \mono
 	\operation\().w	d1,(a1)+
@@ -692,48 +665,15 @@ _BuildMixTable:
 	table_entry _WriteLofiBytesStereoTable, move, 2, 1
 
  .if CPU < 68020
-/* Fill a table with the exact 32-bit products of a scale and the byte
-   values -128 to 255, one run of additions without a multiplication. */
-	.globl	_BuildMixLongTable
-_BuildMixLongTable:
-	move.l	d2,-(sp)
-	move.l	8(sp),a0
-	move.l	12(sp),d1
-	/* Entry k holds (k - 128) * scale: the run starts at byte -128. */
-	move.l	d1,d0
-	lsl.l	#7,d0
-	neg.l	d0
-	move.l	a0,a1
-	bsr.b	.Lbuild_long_half
-	move.l	(sp)+,d2
-	rts
-.Lbuild_long_half:
-	moveq	#47,d2
-.Lbuild_long_half_loop:
-	.rept	8
-	move.l	d0,(a1)+
-	add.l	d1,d0
-	.endr
-	dbra	d2,.Lbuild_long_half_loop
-	rts
-
-	table_entry _AddLofiWordStereoTable, add, 2, 0, long
-	table_entry _WriteLofiWordStereoTable, move, 2, 0, long
-	table_entry _AddLofiWordsStereoTable, add, 4, 1, long
-	table_entry _WriteLofiWordsStereoTable, move, 4, 1, long
-
 /* Mono output: one word per frame. */
 	table_entry _AddLofiByteMonoTable, add, 1, 0, word, 1
 	table_entry _WriteLofiByteMonoTable, move, 1, 0, word, 1
 	table_entry _AddLofiBytesMonoTable, add, 2, 1, word, 1
 	table_entry _WriteLofiBytesMonoTable, move, 2, 1, word, 1
-	table_entry _AddLofiWordMonoTable, add, 2, 0, long, 1
-	table_entry _WriteLofiWordMonoTable, move, 2, 0, long, 1
-	table_entry _AddLofiWordsMonoTable, add, 4, 1, long, 1
-	table_entry _WriteLofiWordsMonoTable, move, 4, 1, long, 1
 
-/* 16-bit sources at gains that fit a WORD: one muls.w per sample costs
-   less than the two LONG lookups and needs no table. */
+/* 16-bit sources take one muls.w per sample at gains that fit a WORD, and
+   at gains from 0x8000 to 0x17fff on each audible side, such as full
+   volume and the centred position ahi.device plays at by default. */
 	table_entry _AddLofiWordStereoMul, add, 2, 0, mul
 	table_entry _WriteLofiWordStereoMul, move, 2, 0, mul
 	table_entry _AddLofiWordsStereoMul, add, 4, 1, mul
@@ -742,9 +682,6 @@ _BuildMixLongTable:
 	table_entry _WriteLofiWordMonoMul, move, 2, 0, mul, 1
 	table_entry _AddLofiWordsMonoMul, add, 4, 1, mul, 1
 	table_entry _WriteLofiWordsMonoMul, move, 4, 1, mul, 1
-
-/* Gains from 0x8000 to 0x17fff on both sides, such as full volume and the
-   centred position ahi.device plays at by default. */
 	table_entry _AddLofiWordStereoMulHigh, add, 2, 0, mulhigh
 	table_entry _WriteLofiWordStereoMulHigh, move, 2, 0, mulhigh
 	table_entry _AddLofiWordsStereoMulHigh, add, 4, 1, mulhigh
