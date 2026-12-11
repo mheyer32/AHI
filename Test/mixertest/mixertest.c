@@ -968,6 +968,76 @@ static int lofi_case(const struct LofiKind *k, LONG gl, LONG gr, Fixed64 add,
          memcmp(original, optimized, sizeof original);
 }
 
+/* Inputs on which the 68020 assembly used to depart from the C routines. */
+static int assembly_defect_tests(void)
+{
+  static const BYTE pairs[] = {10,20, 10,20, -10,20, 10,20};
+  static const WORD wide[] = {0x1000, 0, 0, 0x1000};
+  const Fixed64 one = (Fixed64)1 << 32;
+  WORD out[4];
+  LONG hifi[2][10], l = 0, r = 0;
+  Fixed64 phase[2];
+  void *dst;
+  unsigned i;
+
+  /* A left zero crossing stops a stereo byte source mixed to mono. */
+  memset(out, 0, sizeof out);
+  dst = out;
+  phase[0] = 0;
+  if(AddLofiBytesMono(4, 0x100, 0x100, &l, &r, (void *)pairs, &dst, 0, one,
+                      &phase[0], TRUE) != 2 ||
+     phase[0] != 2 * one || dst != out + 2 ||
+     out[0] != 30 || out[1] != 30 || out[2] != 0)
+    return printf("FAIL bytes mono left zero crossing\n");
+
+  /* Reverse, the right side alone keeps that mix audible. */
+  memset(out, 0, sizeof out);
+  dst = out;
+  phase[0] = one | 0xffffffffUL;
+  if(AddLofiBytesMonoB(2, 0, 0x100, &l, &r, (void *)pairs, &dst, 1, one,
+                       &phase[0], FALSE) != 2 ||
+     phase[0] != (Fixed64)-1 || out[0] != 20 || out[1] != 20)
+    return printf("FAIL reverse bytes mono right gain\n");
+
+  /* Reverse stereo words to mono use the whole gain on either side. */
+  memset(out, 0, sizeof out);
+  dst = out;
+  phase[0] = 0xffffffffUL;
+  if(AddLofiWordsMonoB(1, 0x10000, 0, &l, &r, (void *)wide, &dst, 0, one,
+                       &phase[0], FALSE) != 1 || out[0] != 0x1000)
+    return printf("FAIL reverse words mono left gain\n");
+  memset(out, 0, sizeof out);
+  dst = out;
+  phase[0] = one | 0xffffffffUL;
+  if(AddLofiWordsMonoB(1, 0, 0x10000, &l, &r, (void *)wide, &dst, 1, one,
+                       &phase[0], TRUE) != 1 || out[0] != 0x1000)
+    return printf("FAIL reverse words mono right gain\n");
+
+  /* A muted reverse segment ends where an audible one does: LoFi at this
+     known position, HiFi wherever its audible counterpart ends. */
+  memset(out, 0, sizeof out);
+  dst = out;
+  phase[0] = (Fixed64)500 << 32;
+  if(AddLofiByteStereoB(1, 0, 0, &l, &r, source, &dst, 500, 0xb9f00000LL,
+                        &phase[0], FALSE) != 1 || dst != out + 2 ||
+     phase[0] != (((Fixed64)500 << 32) | 0x46100000))
+    return printf("FAIL muted reverse position\n");
+  for(i = 0; i < 2; ++i)
+  {
+    LONG start_l = 0, start_r = 0;
+    dst = hifi[i];
+    phase[i] = ((Fixed64)500 << 32) | 0x40005678;
+    if(AddByteStereoB(5, i ? 0x10000 : 0, i ? 0x8000 : 0, &start_l, &start_r,
+                      source, &dst, 500, 0xb9f01234LL, &phase[i], FALSE) != 5 ||
+       (LONG *)dst != hifi[i] + 10)
+      return printf("FAIL HiFi reverse count, gains%u\n", i);
+  }
+  if(phase[0] != phase[1])
+    return printf("FAIL muted HiFi reverse position\n");
+  checks += 6;
+  return 0;
+}
+
 static int backend_tests(void)
 {
   static const LONG gains[][2] = {
@@ -992,22 +1062,6 @@ static int backend_tests(void)
   {
     const struct LofiKind *k = &lofi_kinds[kind];
     LONG gl = gains[g][0], gr = gains[g][1];
-    LONG tl = k->words ? gl : gl >> 8, tr = k->words ? gr : gr >> 8;
-    /* The assembly skips mixing when its gains are zero and it need not
-       search for a zero crossing. Mono outputs of one source test the
-       left gain only, and so, wrongly, does AddLofiBytesMonoB. */
-    int silent = !stop && tl == 0 &&
-                 (tr == 0 || (!k->pairs && !k->stereo) ||
-                  k->routine == AddLofiBytesMonoB);
-    /* Defects of the 68020 assembly that the C routines do not share: its
-       reverse silent path moves the phase fraction forward,
-       AddLofiBytesMono tests a stale register for the left zero crossing,
-       and AddLofiWordsMonoB multiplies one side by the low gain word. */
-    if(NATIVE_ASSEMBLY &&
-       ((k->reverse && silent) ||
-        (k->routine == AddLofiBytesMono && stop) ||
-        (k->routine == AddLofiWordsMonoB && (gl != (WORD)gl || gr != (WORD)gr))))
-      continue;
     if(lofi_case(k, gl, gr, adds[a], ((Fixed64)500 << 32) | starts[s],
                  counts[n], stop, NULL, NULL))
     {
@@ -1061,7 +1115,7 @@ static int backend_tests(void)
      final != start + 64 * 0x40000000LL)
     return printf("FAIL words mono shift order\n");
   ++checks;
-  return 0;
+  return assembly_defect_tests();
 }
 
 int main(void)

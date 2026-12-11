@@ -172,13 +172,15 @@ AddSilenceStereo:
 	moveq	#0,d0
 	rts
 
+/* Reverse callers keep the fraction negated in d4, so it grows as their
+   audible loops' does (add.w d6,d4 / subx.l d5,d3). */
 AddSilenceMonoB:
  .if	CPU < 68060
 	move.w	d5,d1			/* AddI<65535 */
 	swap.w	d1
 	move.w	d6,d1			/* d1=Add<<16  */
 	mulu.l	d0,d2:d1
-	sub.w	d1,d4			/* New OffsetF (X) */
+	add.w	d1,d4			/* New OffsetF (X) */
 	move.w	d2,d1
 	swap.w	d1			/* d1=d2:d1>>16 */
 	subx.l	d1,d3			/* New OffsetI */
@@ -188,7 +190,7 @@ AddSilenceMonoB:
 	move.l	d6,d2
 	sub.l	d1,d3			/* New OffsetI (1) */
 	mulu.l	d0,d2			/* OffsF*Samples... */
-	sub.w	d2,d4			/* New OffsetF (X) */
+	add.w	d2,d4			/* New OffsetF (X) */
 	clr.w	d2
 	swap.w	d2			/* ...>>16 */
 	subx.l	d2,d3			/* New OffsetI (2) */
@@ -204,7 +206,7 @@ AddSilenceStereoB:
 	swap.w	d1
 	move.w	d6,d1			/* d1=Add<<16  */
 	mulu.l	d0,d2:d1
-	sub.w	d1,d4			/* New OffsetF (X) */
+	add.w	d1,d4			/* New OffsetF (X) */
 	move.w	d2,d1
 	swap.w	d1			/* d1=d2:d1>>16 */
 	subx.l	d1,d3			/* New OffsetI */
@@ -214,7 +216,7 @@ AddSilenceStereoB:
 	move.l	d6,d2
 	sub.l	d1,d3			/* New OffsetI (1) */
 	mulu.l	d0,d2			/* OffsF*Samples... */
-	sub.w	d2,d4			/* New OffsetF (X) */
+	add.w	d2,d4			/* New OffsetF (X) */
 	clr.w	d2
 	swap.w	d2			/* ...>>16 */
 	subx.l	d2,d3			/* New OffsetI (2) */
@@ -614,14 +616,14 @@ _AddLofiBytesMono:
 	tst.l	a5
 	bgt.b	5f
 	beq.b	6f
-	tst.l	d7
+	tst.l	a3
 	bge.b	7f
 	bra.b	6f
 5:	/* .lastpoint_gtZ */
-	tst.l	d7
+	tst.l	a3
 	ble.b	7f
 6:	/* .lastpoint_checkedZ */
-	move.l	d7,a5				/* update lastsample */
+	move.l	a3,a5				/* update lastsample */
 
 	tst.l	a6
 	bgt.b	5f
@@ -2310,6 +2312,8 @@ _AddLofiBytesMonoB:
 	bne.b	1f
 	tst.l	d1
 	bne.b	2f
+	tst.l	d2
+	bne.b	2f
 	bsr	AddSilenceLofiMonoB
 	bra	7f
 
@@ -3223,7 +3227,7 @@ _AddLofiWordsMonoB:
 	swap.w	d7
 	add.w	d7,(a1)
 	move.l	a4,d7
-	muls.w	d2,d7
+	muls.l	d2,d7
 	swap.w	d7
 	add.w	d7,(a1)+
 
@@ -3240,7 +3244,7 @@ _AddLofiWordsMonoB:
 	move.w	(2,a0,d3.l*4),a4		/* sign extend */
 
 	move.l	a3,d7
-	muls.w	d1,d7
+	muls.l	d1,d7
 	swap.w	d7
 	add.w	d7,(a1)
 	move.l	a4,d7
