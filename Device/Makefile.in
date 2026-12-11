@@ -143,10 +143,10 @@ bindist:	all
 	$(INSTALL_DATA) ${srcdir}/ahi.cd $(CATSRCDIR)
 	$(INSTALL_DATA) ${srcdir}/ahi.ct $(CATSRCDIR)
 	for i in $(LANGUAGES); do \
-	  $(INSTALL) -d $(CATDIR)/$$i; \
-	  $(INSTALL_DATA) $$i.catalog $(CATDIR)/$$i/ahi.catalog; \
+	  $(INSTALL) -d $(CATDIR)/$$i && \
+	  $(INSTALL_DATA) $$i.catalog $(CATDIR)/$$i/ahi.catalog && \
 	  $(INSTALL_DATA) ${srcdir}/translations/$$i.ct \
-			  $(CATSRCDIR)/ahi/$$i.ct; \
+			  $(CATSRCDIR)/ahi/$$i.ct || exit 1; \
 	done
 
 	$(INSTALL) -d $(DEVSDIR)
@@ -225,9 +225,12 @@ $(srcdir)/localize.c:	ahi.cd C_c_AHI.sd
 $(srcdir)/localize.h:	ahi.cd C_c_AHI.sd
 	- $(FLEXCAT) $(srcdir)/ahi.cd $(srcdir)/localize.h=$(srcdir)/C_h_AHI.sd
 
+# FlexCat returns 5 when it only warned, for example about untranslated
+# strings; the catalog is still written. Anything else is an error.
 %.catalog:		translations/%.ct
-	- $(FLEXCAT) WARNCTGAPS NOOPTIM FILL NOAUTODATE \
-		   $(srcdir)/ahi.cd $< CATALOG=$@
+	$(RM) $@
+	$(FLEXCAT) WARNCTGAPS NOOPTIM FILL NOAUTODATE $(srcdir)/ahi.cd $< CATALOG=$@ || test $$? -eq 5
+	@test -s $@ || { echo "$@ was not produced" >&2; exit 1; }
 
 %.ct:
 	- $(FLEXCAT) $(srcdir)/ahi.cd $@ NEWCTFILE=$@

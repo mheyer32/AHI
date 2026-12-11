@@ -133,6 +133,21 @@ AC_CHECK_PROGS( LHA, lha )
 AC_CHECK_PROGS( ZIP, zip )
 AC_PATH_PROGS( MAKEGUIDE, mkguide,,[${ac_abs_confdir}/external/mkguide/src])
 AC_PATH_PROGS( MAKEINFO, makeinfo)
+AC_PATH_PROGS( TEXI2PDF, texi2pdf)
+AC_CHECK_PROGS( PDFTEX, pdftex)
+
+if test -z "$MAKEGUIDE"; then
+ AC_MSG_WARN( mkguide missing: the AmigaGuide manuals cannot be built. )
+fi
+
+if test -z "$MAKEINFO"; then
+ AC_MSG_WARN( makeinfo missing: the HTML manuals will not be built. )
+fi
+
+if test -z "$TEXI2PDF" -o -z "$PDFTEX"; then
+ AC_MSG_WARN( texi2pdf or pdftex missing: the PDF manuals will not be built. )
+ TEXI2PDF=""
+fi
 
 if test -z "$SFDC"; then
  AC_MSG_ERROR( sfdc missing. )
