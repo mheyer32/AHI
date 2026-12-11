@@ -231,7 +231,11 @@ _BuildMixTable:
  .endif
 	.endm
 
-	.macro	table_store_one channels, operation, kind
+	/* \mono output frames hold one word: the products of a frame add up. */
+	.macro	table_store_one channels, operation, kind, mono=0
+ .if \mono
+	\operation\().w	d1,(a1)+
+ .else
  .ifc \operation,move
   .ifc \kind,word
    .if \channels == 1
@@ -257,14 +261,23 @@ _BuildMixTable:
 	\operation\().w	d1,(a1)+
 	addq.l	#2,a1
  .endif
+ .endif
 	.endm
-	.macro	table_sample channels, operation, integer=0, size=1, pair=0, kind=word
+	.macro	table_sample channels, operation, integer=0, size=1, pair=0, kind=word, mono=0
 	table_frame \size,\integer
  .if \channels == 3
 	table_left_product \kind,a2,d1,\size,\integer
+  .if \mono
+	\operation\().w	d1,(a1)
+  .else
 	\operation\().w	d1,(a1)+
+  .endif
 	table_right_product \kind,a4,d1,\size,\pair,\integer
+  .if \mono
+	add.w	d1,(a1)+
+  .else
 	\operation\().w	d1,(a1)+
+  .endif
  .else
   .if \pair == 1
    .if \channels == 2
@@ -275,7 +288,7 @@ _BuildMixTable:
   .else
 	table_left_product \kind,a2,d1,\size,\integer
   .endif
-	table_store_one \channels,\operation,\kind
+	table_store_one \channels,\operation,\kind,\mono
  .endif
  .if \integer == 1
 	add.l	d5,a0
@@ -285,7 +298,7 @@ _BuildMixTable:
  .endif
 	.endm
 
-	.macro	table_loop channels, operation, integer=0, size=1, pair=0, kind=word
+	.macro	table_loop channels, operation, integer=0, size=1, pair=0, kind=word, mono=0
 	tst.l	d0
 	table_branch beq,3f,\kind,\pair
 	subq.l	#1,d0
@@ -294,7 +307,7 @@ _BuildMixTable:
 	move.l	(a0)+,d3
  .endif
 	.rept	4
-	table_sample \channels,\operation,\integer,\size,\pair,\kind
+	table_sample \channels,\operation,\integer,\size,\pair,\kind,\mono
 	.endr
 	dbra	d0,1b
 	/* Continue after the low-word counter wraps for very large segments. */
@@ -305,16 +318,16 @@ _BuildMixTable:
 	table_branch beq,5f,\kind,\pair
 4:
  .if \integer == 2
-	table_sample \channels,\operation,1,\size,\pair,\kind
+	table_sample \channels,\operation,1,\size,\pair,\kind,\mono
  .else
-	table_sample \channels,\operation,\integer,\size,\pair,\kind
+	table_sample \channels,\operation,\integer,\size,\pair,\kind,\mono
  .endif
 	subq.l	#1,d2
 	bne.b	4b
 5:
 	.endm
 
-	.macro	table_counted operation, integer, size=1, pair=0, kind=word
+	.macro	table_counted operation, integer, size=1, pair=0, kind=word, mono=0
 	move.l	d0,d2
 	and.l	#3,d2
 	lsr.l	#2,d0
@@ -322,13 +335,15 @@ _BuildMixTable:
 	beq	60f
 	cmp.l	#2,72(sp)
 	beq	50f
-	table_loop 3,\operation,\integer,\size,\pair,\kind
+	table_loop 3,\operation,\integer,\size,\pair,\kind,\mono
 	bra	70f
 50:
 	move.l	a4,a2
  .ifc \operation,move
 	moveq	#0,d1
-	table_loop 2,\operation,\integer,\size,\pair,\kind
+	table_loop 2,\operation,\integer,\size,\pair,\kind,\mono
+ .elseif \mono
+	table_loop 2,\operation,\integer,\size,\pair,\kind,\mono
  .else
 	addq.l	#2,a1
 	table_loop 2,\operation,\integer,\size,\pair,\kind
@@ -339,14 +354,17 @@ _BuildMixTable:
  .ifc \operation,move
 	moveq	#0,d1
  .endif
-	table_loop 1,\operation,\integer,\size,\pair,\kind
+	table_loop 1,\operation,\integer,\size,\pair,\kind,\mono
 70:
 	.endm
 
-	.macro	table_cached_load channels, operation, size=1, pair=0, kind=word
+	.macro	table_cached_load channels, operation, size=1, pair=0, kind=word, mono=0
  .if \channels == 3
 	table_left_product \kind,a2,d1,\size,1
 	table_right_product \kind,a4,d2,\size,\pair,1
+  .if \mono
+	add.w	d2,d1
+  .endif
  .else
  .ifc \operation,move
   .if \pair == 1
@@ -358,16 +376,18 @@ _BuildMixTable:
   .else
 	table_left_product \kind,a2,d1,\size,1,1,1
   .endif
-  .if \channels == 1
-	swap	d1
-  .endif
-  .ifc \kind,long
+  .if \mono == 0
    .if \channels == 1
+	swap	d1
+   .endif
+   .ifc \kind,long
+    .if \channels == 1
 	clr.w	d1
-   .else
+    .else
 	move.w	d1,d7
 	moveq	#0,d1
 	move.w	d7,d1
+    .endif
    .endif
   .endif
  .else
@@ -384,8 +404,10 @@ _BuildMixTable:
  .endif
 	.endm
 
-	.macro	table_cached_store channels, operation
- .if \channels == 3
+	.macro	table_cached_store channels, operation, mono=0
+ .if \mono
+	\operation\().w	d1,(a1)+
+ .elseif \channels == 3
  .ifc \operation,add
 	/* One stereo read/write uses the 020's 32-bit bus; independent WORD
 	   additions retain wraparound without carrying right into left. */
@@ -412,31 +434,31 @@ _BuildMixTable:
 
 /* Four output frames per counter branch, retaining products between source
    advances. Carry handlers load only when another output frame needs data. */
-	.macro	table_cached channels, operation, size=1, pair=0, kind=word
+	.macro	table_cached channels, operation, size=1, pair=0, kind=word, mono=0
 	move.l	d0,d5
 	and.l	#3,d5
 	lsr.l	#2,d0
 	beq	20f
 	subq.l	#1,d0
 10:
-	table_cached_load \channels,\operation,\size,\pair,\kind
+	table_cached_load \channels,\operation,\size,\pair,\kind,\mono
 1:
-	table_cached_store \channels,\operation
+	table_cached_store \channels,\operation,\mono
 	table_branch bcc,2f,\kind,\pair
 	addq.l	#\size,a0
-	table_cached_load \channels,\operation,\size,\pair,\kind
+	table_cached_load \channels,\operation,\size,\pair,\kind,\mono
 2:
-	table_cached_store \channels,\operation
+	table_cached_store \channels,\operation,\mono
 	table_branch bcc,3f,\kind,\pair
 	addq.l	#\size,a0
-	table_cached_load \channels,\operation,\size,\pair,\kind
+	table_cached_load \channels,\operation,\size,\pair,\kind,\mono
 3:
-	table_cached_store \channels,\operation
+	table_cached_store \channels,\operation,\mono
 	table_branch bcc,4f,\kind,\pair
 	addq.l	#\size,a0
-	table_cached_load \channels,\operation,\size,\pair,\kind
+	table_cached_load \channels,\operation,\size,\pair,\kind,\mono
 4:
-	table_cached_store \channels,\operation
+	table_cached_store \channels,\operation,\mono
 	table_branch bcs,14f,\kind,\pair
 	dbra	d0,1b
 	bra.b	20f
@@ -448,9 +470,9 @@ _BuildMixTable:
 	table_branch beq,24f,\kind,\pair
 	subq.l	#1,d0
 21:
-	table_cached_load \channels,\operation,\size,\pair,\kind
+	table_cached_load \channels,\operation,\size,\pair,\kind,\mono
 22:
-	table_cached_store \channels,\operation
+	table_cached_store \channels,\operation,\mono
 	bcs.b	23f
 	dbra	d0,22b
 	bra.b	24f
@@ -463,9 +485,10 @@ _BuildMixTable:
 /* Explicit-table helper; the common ADDFUNC ABI remains unchanged.
    Stack: count, left table, right table, source, destination**, Add (64),
    Offset*, channels. \size is the source frame size in bytes, \pair marks
-   a frame with separate left and right samples, \kind the table entries.
-   Only forward active segments are dispatched here. */
-	.macro	table_entry name, operation, size=1, pair=0, kind=word
+   a frame with separate left and right samples, \kind the table entries,
+   \mono an output frame of one word. Only forward active segments are
+   dispatched here. */
+	.macro	table_entry name, operation, size=1, pair=0, kind=word, mono=0
 	.globl	\name
 \name:
 	movem.l	d2-d7/a2-a4,-(sp)
@@ -526,14 +549,16 @@ _BuildMixTable:
 	table_skip \size
 	cmp.l	#3,72(sp)
 	bne	40f
-	table_cached 3,\operation,\size,\pair,\kind
+	table_cached 3,\operation,\size,\pair,\kind,\mono
 	bra	.Ltable_cached_end\@
 40:
 	cmp.l	#1,72(sp)
 	beq	42f
 	move.l	a4,a2
  .ifc \operation,move
-	table_cached 2,\operation,\size,\pair,\kind
+	table_cached 2,\operation,\size,\pair,\kind,\mono
+ .elseif \mono
+	table_cached 2,\operation,\size,\pair,\kind,\mono
  .else
 	addq.l	#2,a1
 	table_cached 2,\operation,\size,\pair,\kind
@@ -541,7 +566,7 @@ _BuildMixTable:
  .endif
 	bra	.Ltable_cached_end\@
 42:
-	table_cached 1,\operation,\size,\pair,\kind
+	table_cached 1,\operation,\size,\pair,\kind,\mono
 .Ltable_cached_end\@:
 	move.l	a0,d3
 	sub.l	52(sp),d3
@@ -554,7 +579,7 @@ _BuildMixTable:
 .Ltable_regular\@:
 	tst.w	d6
 	beq	.Ltable_integer\@
-	table_counted \operation,0,\size,\pair,\kind
+	table_counted \operation,0,\size,\pair,\kind,\mono
 	bra	6f
 .Ltable_integer\@:
 	/* An integral step leaves the fractional phase unchanged. */
@@ -585,7 +610,7 @@ _BuildMixTable:
 	cmp.l	d0,d1
 	bcs	.Ltable_stride\@
 .Ltable_unit\@:
-	table_counted \operation,2
+	table_counted \operation,2,1,0,word,\mono
 	bra	.Ltable_pointer_end\@
  .else
 	/* Wider frames walk a pointer that advances by whole frames. */
@@ -595,7 +620,7 @@ _BuildMixTable:
   .endif
  .endif
 .Ltable_stride\@:
-	table_counted \operation,1,\size,\pair,\kind
+	table_counted \operation,1,\size,\pair,\kind,\mono
 .Ltable_pointer_end\@:
 	move.l	a0,d3
 	sub.l	52(sp),d3
@@ -654,4 +679,14 @@ _BuildMixLongTable:
 	table_entry _WriteLofiWordStereoTable, move, 2, 0, long
 	table_entry _AddLofiWordsStereoTable, add, 4, 1, long
 	table_entry _WriteLofiWordsStereoTable, move, 4, 1, long
+
+/* Mono output: one word per frame. */
+	table_entry _AddLofiByteMonoTable, add, 1, 0, word, 1
+	table_entry _WriteLofiByteMonoTable, move, 1, 0, word, 1
+	table_entry _AddLofiBytesMonoTable, add, 2, 1, word, 1
+	table_entry _WriteLofiBytesMonoTable, move, 2, 1, word, 1
+	table_entry _AddLofiWordMonoTable, add, 2, 0, long, 1
+	table_entry _WriteLofiWordMonoTable, move, 2, 0, long, 1
+	table_entry _AddLofiWordsMonoTable, add, 4, 1, long, 1
+	table_entry _WriteLofiWordsMonoTable, move, 4, 1, long, 1
  .endif

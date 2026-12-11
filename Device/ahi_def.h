@@ -103,10 +103,12 @@ struct AHISoundData
   ULONG   sd_Length;
 };
 
-/* The 68000 and 68010 C backend mixes 16-bit sources through LONG tables. */
+/* The 68000 and 68010 C backend mixes 16-bit sources through LONG tables,
+   and mono output through tables as well. */
 #if defined(__mc68000__) && !defined(__mc68020__) && !defined(__mc68030__) && \
     !defined(__mc68040__) && !defined(__mc68060__)
 #define AHI_MIX_LONG_TABLES 1
+#define AHI_MIX_MONO_TABLES 1
 #endif
 
 /* Private AHIChannelData */
@@ -203,6 +205,15 @@ struct AHIChannelData
   LONG    cd_AntiClickCount;
   struct AHIMixTable *cd_LeftTable;
   struct AHIMixTable *cd_RightTable;
+  /* The table path for cd_TableRoutine, found again when the routine
+     changes: helpers, the source frame size in bytes (0 keeps the
+     routine), 16-bit sources, and a mono routine mixing one sample. */
+  APTR    cd_TableRoutine;
+  APTR    cd_TableAdd;
+  APTR    cd_TableWrite;
+  UWORD   cd_TableFrame;
+  UBYTE   cd_TableWords;
+  UBYTE   cd_TableSingle;
 #ifdef AHI_MIX_LONG_TABLES
   struct AHIMixLongTable *cd_LeftLongTable;
   struct AHIMixLongTable *cd_RightLongTable;

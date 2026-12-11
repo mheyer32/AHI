@@ -69,9 +69,9 @@ DESCRIPTION
 
      8-bit samples use lookup tables for LoFi stereo mixing without
      reducing volume precision. On the 68000 and 68010, 16-bit samples
-     do as well. The optional cache uses about 1 KiB per channel, and
-     about 4 KiB on the 68000 and 68010. If memory is short, mixing
-     continues without it.
+     and LoFi mono modes do as well. The optional cache uses about
+     1 KiB per channel, and about 4 KiB on the 68000 and 68010. If
+     memory is short, mixing continues without it.
      
      * Support for non-realtime mixing
 

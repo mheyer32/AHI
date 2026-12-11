@@ -110,6 +110,32 @@ LONG AddLofiWordsStereoTable( LONG samples, const LONG *left, const LONG *right,
 LONG WriteLofiWordsStereoTable( LONG samples, const LONG *left, const LONG *right,
                                const WORD *src, void **destination,
                                Fixed64 add, Fixed64 *offset, LONG channels );
+
+/* Mono output, one word per frame, on the 68000 and 68010. */
+LONG AddLofiByteMonoTable( LONG samples, const WORD *left, const WORD *right,
+                           const UBYTE *src, void **destination,
+                           Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiByteMonoTable( LONG samples, const WORD *left, const WORD *right,
+                             const UBYTE *src, void **destination,
+                             Fixed64 add, Fixed64 *offset, LONG channels );
+LONG AddLofiBytesMonoTable( LONG samples, const WORD *left, const WORD *right,
+                            const UBYTE *src, void **destination,
+                            Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiBytesMonoTable( LONG samples, const WORD *left, const WORD *right,
+                              const UBYTE *src, void **destination,
+                              Fixed64 add, Fixed64 *offset, LONG channels );
+LONG AddLofiWordMonoTable( LONG samples, const LONG *left, const LONG *right,
+                           const WORD *src, void **destination,
+                           Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiWordMonoTable( LONG samples, const LONG *left, const LONG *right,
+                             const WORD *src, void **destination,
+                             Fixed64 add, Fixed64 *offset, LONG channels );
+LONG AddLofiWordsMonoTable( LONG samples, const LONG *left, const LONG *right,
+                            const WORD *src, void **destination,
+                            Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiWordsMonoTable( LONG samples, const LONG *left, const LONG *right,
+                              const WORD *src, void **destination,
+                              Fixed64 add, Fixed64 *offset, LONG channels );
 #endif
 
 #endif
