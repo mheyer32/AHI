@@ -198,8 +198,8 @@ For @sc{Ahi} release @value{ahiver}. Document version @value{docver}.
 
 Copyright @copyright{} 1994-2005 Martin Blom
 
-The latest release of @sc{Ahi} can always be found at
-@url{http://www.lysator.liu.se/~lcs/ahi.html}. 
+Releases of @sc{Ahi} for AmigaOS 3 are on Aminet.  The source code is
+at @url{https://github.com/mheyer32/AHI}.
 
 @menu
 * Overview::                    Brief introduction
@@ -836,6 +836,20 @@ bits are guaranteed to be processed correctly! ``Support'' for this
 sample format was added in V6.
 
 @end vtable
+
+@cindex 68000 build
+@cindex MC68000 CPU
+@findex AHI_LoadSound()
+
+ The AmigaOS 3 user archive has two builds of @code{ahi.device}: one for
+the 68000 and 68010, and one for the 68020 and later processors.  To
+save memory, the 68000 build does not mix 32-bit samples or 7.1 sound.
+With this build, @code{AHI_LoadSound()} returns
+@code{AHIE_BADSAMPLETYPE} for @code{AHIST_M32S}, @code{AHIST_S32S} and
+@code{AHIST_L7_1} sounds, and @code{AHI_AllocAudioA()} fails for 7.1
+modes.  On a 68000 or 68010, its @code{AHI_BestAudioIDA()} prefers modes
+without HiFi mixing when you pass no @code{AHIB_Dizzy} tag, since these
+processors cannot mix HiFi modes in real time.
 
 @findex AHI_UnloadSound()
 
