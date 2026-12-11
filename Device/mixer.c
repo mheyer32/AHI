@@ -151,8 +151,7 @@ InitMixroutine( struct AHIPrivAudioCtrl *audioctrl )
   if( audioctrl->ahiac_ChannelDatas == NULL
       || audioctrl->ahiac_SoundDatas == NULL )
     return FALSE;
-#if defined(__mc68020__) || defined(__mc68030__) || \
-    defined(__mc68040__) || defined(__mc68060__)
+#if defined(__mc68000__)
   /* Optional acceleration: low-memory machines retain the original mixer. */
   if( MixBackend == MB_NATIVE && audioctrl->ac.ahiac_BuffType == AHIST_S16S )
     audioctrl->ahiac_MixTables = AHIAllocVec(
@@ -718,8 +717,8 @@ SelectAddRoutine ( Fixed     VolumeLeft,
 }
 
 
-/* The C backends use different gain and phase precision. Only replace the
-   native 020+ routine, and leave its zero-crossing and silent paths intact. */
+/* Every m68k backend mixes byte sources with the table helper's gain and
+   phase precision. Leave its zero-crossing and silent paths intact. */
 static LONG
 AddChannelSamples( struct AHIPrivAudioCtrl *audioctrl,
                    struct AHIChannelData *cd, LONG samples,
@@ -736,8 +735,7 @@ AddChannelSamples( struct AHIPrivAudioCtrl *audioctrl,
     cd->cd_TempStartPointC   = cd->cd_StartPointC;
     cd->cd_TempStartPointLFE = cd->cd_StartPointLFE;
   }
-#if defined(__mc68020__) || defined(__mc68030__) || \
-    defined(__mc68040__) || defined(__mc68060__)
+#if defined(__mc68000__)
   if( initialize || ( !stop_at_zero && audioctrl->ahiac_MixTables != NULL
       && cd->cd_AddRoutine == (APTR) AddLofiByteStereo
       && ( (WORD) (cd->cd_ScaleLeft >> 8) != 0
@@ -804,8 +802,7 @@ Mix( struct Hook*             unused_Hook,
   UBYTE *buffer_end = buffer_start + audioctrl->ahiac_BuffSizeNow;
   UBYTE *unwritten = NULL;
 
-#if defined(__mc68020__) || defined(__mc68030__) || \
-    defined(__mc68040__) || defined(__mc68060__)
+#if defined(__mc68000__)
   if( MixBackend == MB_NATIVE && audioctrl->ahiac_MixTables != NULL
       && audioctrl->ac.ahiac_BuffType == AHIST_S16S
       && audioctrl->ahiac_WetList != NULL )
@@ -954,8 +951,7 @@ Mix( struct Hook*             unused_Hook,
           {
 	    
             BOOL initialize = FALSE;
-#if defined(__mc68020__) || defined(__mc68030__) || \
-    defined(__mc68040__) || defined(__mc68060__)
+#if defined(__mc68000__)
             if( unwritten != NULL )
             {
               ULONG source = (ULONG) cd->cd_DataStart;

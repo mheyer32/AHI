@@ -75,6 +75,11 @@ ifeq ($(host_cpu),m68k)
 OBJECTS		+= addroutines_68k.o dspechofuncs_68k.o
 endif
 
+# The shared cache kernels also run alongside the 68000/010 C add routines.
+ifeq ($(host_cpu),m68k)
+OBJECTS		+= mixertables_68k.o
+endif
+
 #ifeq ($(host_cpu),powerpc)
 #OBJECTS		+= addroutines_ppc.o
 #endif
@@ -151,6 +156,7 @@ Makefile: Makefile.in ../config.status
 
 %.o:	%.s
 	$(AS) $(ASFLAGS) $< -o $@
+addroutines_68k.o mixertables_68k.o: override ASFLAGS += -I$(srcdir)
 
 $(EXECUTABLE):		$(OBJECTS) libaddroutines.a
 	$(CC) $(LDFLAGS) $^ $(LIBS) -o $@
@@ -222,6 +228,7 @@ include Makefile.dep
 
 addroutines_ppc.o:	addroutines_ppc.s
 addroutines_68k.o:	addroutines_68k.s
+addroutines_68k.o mixertables_68k.o: mixertables_68k.i
 dspechofuncs_68k.o:	dspechofuncs_68k.s
 
 $(wildcard $(srcdir)/translations/*.ct) $(srcdir)/ahi.ct:	ahi.cd

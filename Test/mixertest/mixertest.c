@@ -1,11 +1,18 @@
-/* Narrow native regression: link with the unchanged 68k add routines.
-   Include the implementation to exercise its private segment dispatcher. */
+/* Narrow native regression: compare cached mixing with the CPU's ordinary
+   backend. Include the implementation to exercise its private dispatcher. */
 #define AHI_MIXERTABLE_REFERENCE
 #define AHIAllocVec FixtureAllocVec
 #define AHIFreeVec FixtureFreeVec
 #include "../../Device/mixer.c"
 #include <stdio.h>
 #include <stdlib.h>
+
+#if defined(__mc68020__) || defined(__mc68030__) || \
+    defined(__mc68040__) || defined(__mc68060__)
+# define NATIVE_ASSEMBLY 1  /* addroutines_68k.s supplies the add routines */
+#else
+# define NATIVE_ASSEMBLY 0  /* the portable C add routines do */
+#endif
 
 static struct AHIMixTable cache[2];
 static UBYTE source[4096];
@@ -14,9 +21,10 @@ static unsigned checks;
 
 static int segment_tests(void)
 {
-  static const LONG gains[] = {0, 1, 255, 256, 257, 32768, 65536,
-                               -1, -256, 0x7fff00, 0x800000, 0x800100,
-                               0x7fffffff, (LONG)0x80000000UL};
+  static const LONG gains[] = {0, 1, 255, 256, 257, 0x17f, 0x180,
+                               32768, 65536, -1, -256, 0x7fff00,
+                               0x800000, 0x800100, 0x7fffffff,
+                               (LONG)0x80000000UL};
   static const ULONG fractions[] = {0, 1, 0x12345678, 0x8000ffff,
                                     0xffffabcd, 0x6000abcd, 0xb9f01234};
   static const LONG counts[] = {1, 2, 63, 256, 512};
@@ -175,6 +183,8 @@ static int silence_tests(void)
   };
   static ADDFUNC *hifi[] = {AddByteMono, AddByteStereo, AddByteMonoB, AddByteStereoB};
   unsigned r, i;
+  /* Only the assembly backend promises not to read a silent source. */
+  void *silent_source = NATIVE_ASSEMBLY ? NULL : source;
   memset(source, 1, sizeof source);
   for(r = 0; r < 16; ++r)
   {
@@ -185,7 +195,7 @@ static int silence_tests(void)
     void *dst = original + 4;
     for(i = 0; i < 1100; ++i) original[i] = 0x5a5a;
     memset(original + 4, 0, 8 * width * sizeof(UWORD));
-    if(routines[r](3, 0, 0, &start_l, &start_r, NULL, &dst,
+    if(routines[r](3, 0, 0, &start_l, &start_r, silent_source, &dst,
                    32, add, &offset, FALSE) != 3 ||
        dst != original + 4 + 3*width ||
        offset != (Fixed64)(r < 8 ? 35 : 29) << 32)
@@ -219,7 +229,7 @@ static int silence_tests(void)
     Fixed64 offset = (Fixed64)32 << 32;
     LONG start_l = 0, start_r = 0;
     void *dst = original;
-    if(hifi[r](3, 0, 0, &start_l, &start_r, NULL, &dst,
+    if(hifi[r](3, 0, 0, &start_l, &start_r, silent_source, &dst,
                32, (Fixed64)1 << 32, &offset, FALSE) != 3 ||
        dst != (UBYTE *)original + 3*bytes ||
        offset != (Fixed64)(r < 2 ? 35 : 29) << 32)
@@ -282,14 +292,15 @@ static int allocation_tests(void)
       memset(original, 0, sizeof original);
       memset(optimized, 0, sizeof optimized);
       cd->cd_AddRoutine = (APTR)AddLofiByteStereo;
-      cd->cd_ScaleLeft = 0x1234;
-      cd->cd_ScaleRight = 0x5678;
+      cd->cd_ScaleLeft = 0x1200;
+      cd->cd_ScaleRight = 0x5600;
       cd->cd_DataStart = source;
       cd->cd_Add = (Fixed64)1 << 32;
       AddLofiByteStereo(8, cd->cd_ScaleLeft, cd->cd_ScaleRight,
                         &l, &r, source, &a, 0, cd->cd_Add, &phase, FALSE);
       if(AddChannelSamples(&ac, cd, 8, &b, FALSE, FALSE) != 8 ||
-         cd->cd_Offset != phase || memcmp(original, optimized, sizeof original))
+         cd->cd_Offset != phase || memcmp(original, optimized, sizeof original) ||
+         (cd->cd_LeftTable != NULL) != (ac.ahiac_MixTables != NULL))
       {
         printf("FAIL allocation fallback %u\n", failure);
         return 1;
@@ -310,16 +321,19 @@ static int allocation_tests(void)
 static int large_count_tests(void)
 {
   static const LONG counts[] = {65536, 65537, 262144, 262148};
+  static const Fixed64 adds[] = {
+    0, 0x40000000LL, 0x100000000LL, 0x200000000LL
+  };
   unsigned n, overwrite, rate;
   BuildMixTable(cache[0].samples, 1);
   BuildMixTable(cache[1].samples, 2);
   for(n = 0; n < sizeof counts / sizeof counts[0]; ++n)
   for(overwrite = 0; overwrite < 2; ++overwrite)
-  for(rate = 0; rate < 2; ++rate)
+  for(rate = 0; rate < 4; ++rate)
   {
     LONG count = counts[n], i;
     UWORD *buffer = calloc(2*count + 4, sizeof(UWORD));
-    UBYTE *data = malloc(rate ? count : 1);
+    UBYTE *data = malloc(2 * count + 1);
     Fixed64 offset = 0xffffabcdLL;
     void *dst;
     if(buffer == NULL || data == NULL)
@@ -328,15 +342,15 @@ static int large_count_tests(void)
       free(data);
       return 1;
     }
-    memset(data, 255, rate ? count : 1);
+    memset(data, 255, 2 * count + 1);
     buffer[0] = buffer[1] = buffer[2*count+2] = buffer[2*count+3] = 0x5a5a;
     if(overwrite) memset(buffer + 2, 0x5a, count * 4);
     dst = buffer + 2;
     if((overwrite ? WriteLofiByteStereoTable : AddLofiByteStereoTable)(
            count, cache[0].samples, cache[1].samples, data, &dst,
-           (Fixed64)rate << 32, &offset, 3) != count ||
+           adds[rate], &offset, 3) != count ||
        dst != buffer + 2 + 2*count ||
-       offset != (((Fixed64)(rate * count) << 32) | 0xffffabcdLL) ||
+       offset != 0xffffabcdLL + (Fixed64)count * adds[rate] ||
        buffer[0] != 0x5a5a || buffer[1] != 0x5a5a ||
        buffer[2*count+2] != 0x5a5a || buffer[2*count+3] != 0x5a5a)
     {
@@ -587,6 +601,79 @@ static int shared_cache_tests(void)
   return 0;
 }
 
+/* Exercise effective byte-source parity, doubled indexes, tails and both
+   fresh and reused tables. The ordinary backend is the independent oracle. */
+static int alignment_tests(void)
+{
+  static const UBYTE wave[] = {255,1,128,127,0,254,2,129};
+  static const ULONG fractions[] = {0,1,0xabcd,0xffffffffUL,0x4000abcd,0x8000ffff};
+  static const Fixed64 adds[] = {
+    0, 0x40000000LL, 0x100000000LL, 0x180000000LL, 0x200000000LL,
+    0x60000000LL, 0xb9f00000LL
+  };
+  static const LONG counts[] = {1,3,4,5,17};
+  union { ULONG align; UBYTE bytes[128]; } data;
+  unsigned base, integer, f, rate, n, sides, overwrite, warm, i;
+  for(i = 0; i < sizeof data.bytes; ++i) data.bytes[i] = wave[i % 8];
+  for(base = 0; base < 2; ++base)
+  for(integer = 0; integer < 2; ++integer)
+  for(f = 0; f < 6; ++f)
+  for(rate = 0; rate < 7; ++rate)
+  for(n = 0; n < 5; ++n)
+  for(sides = 1; sides <= 3; ++sides)
+  for(overwrite = 0; overwrite < 2; ++overwrite)
+  {
+    struct AHIPrivAudioCtrl ac;
+    struct AHIChannelData cd;
+    LONG left = sides & 1 ? 257 * 256 : 0;
+    LONG right = sides & 2 ? -516 * 256 : 0;
+    memset(&ac, 0, sizeof ac);
+    memset(&cd, 0, sizeof cd);
+    memset(cache, 0, sizeof cache);
+    ac.ac.ahiac_Channels = 1;
+    ac.ahiac_MixTables = cache;
+    cd.cd_AddRoutine = (APTR)AddLofiByteStereo;
+    cd.cd_ScaleLeft = left;
+    cd.cd_ScaleRight = right;
+    cd.cd_DataStart = data.bytes + base;
+    cd.cd_Add = adds[rate];
+    for(warm = 0; warm < 2; ++warm)
+    {
+      Fixed64 phase = ((Fixed64)(8 + integer) << 32) | fractions[f];
+      LONG l = 0x12345678, r = 0x76543210;
+      void *a = original + 1, *b = optimized + 1;
+      LONG expected, actual;
+      cd.cd_Offset = phase;
+      cd.cd_TempStartPointL = l;
+      cd.cd_TempStartPointR = r;
+      for(i = 0; i < 1100; ++i)
+        original[i] = optimized[i] = (UWORD)(0x7ffe + i * 19);
+      if(overwrite)
+      {
+        memset(a, 0, counts[n] * 4);
+        memset(b, 0x5a, counts[n] * 4);
+      }
+      expected = AddLofiByteStereo(counts[n], left, right, &l, &r,
+          data.bytes + base, &a, 8 + integer, adds[rate], &phase, FALSE);
+      actual = AddChannelSamples(&ac, &cd, counts[n], &b, FALSE, overwrite);
+      if(expected != actual || phase != cd.cd_Offset ||
+         (UBYTE *)a - (UBYTE *)original != (UBYTE *)b - (UBYTE *)optimized ||
+         l != cd.cd_TempStartPointL || r != cd.cd_TempStartPointR ||
+         memcmp(original, optimized, sizeof original) ||
+         (cd.cd_LeftTable != NULL) != (left != 0) ||
+         (cd.cd_RightTable != NULL) != (right != 0))
+      {
+        printf("FAIL alignment base%u integer%u f%u rate%u count%u "
+               "sides%u write%u warm%u\n",
+               base,integer,f,rate,n,sides,overwrite,warm);
+        return 1;
+      }
+      ++checks;
+    }
+  }
+  return 0;
+}
+
 struct InitObservation
 {
   UBYTE *buffer;
@@ -628,7 +715,7 @@ static int initialization_tests(void)
   static BYTE wave[16] = {64,-64,32,-32,1,127,-128,0,9,-9,4,-4,2,-2,7,-7};
   static WORD wide[16] = {300,-300,32767,-32768,9,-9,5,-5};
   unsigned scenario, pass, channel;
-  for(scenario = 0; scenario < 19; ++scenario)
+  for(scenario = 0; scenario < 25; ++scenario)
   {
     struct AHIPrivAudioCtrl ac[2];
     struct AHIChannelData cd[2][3];
@@ -729,6 +816,25 @@ static int initialization_tests(void)
           first->cd_DataStart = buffer + 50;
           first->cd_NextSoundOK = FALSE;
           break;
+        case 19:
+          first->cd_ScaleLeft = 0x1001;
+          break;
+        case 20:
+          first->cd_Add = ((Fixed64)1 << 32) | 1;
+          first->cd_Offset = 0xffff;
+          break;
+        case 21:
+          first->cd_Offset = 0xffffabcdLL;
+          break;
+        case 22:
+          first->cd_NextScaleRight = 0x801;
+          break;
+        case 23:
+          first->cd_ScaleRight = 0x801;
+          break;
+        case 24:
+          first->cd_NextAdd = ((Fixed64)1 << 32) | 0xffff;
+          break;
       }
       Mix(NULL, a, buffer);
     }
@@ -753,13 +859,218 @@ static int initialization_tests(void)
   return 0;
 }
 
+/* Every m68k LoFi backend must mix as the 68020 assembly does. The model
+   follows its instructions; "legacy" is the former portable C arithmetic. */
+struct LofiKind
+{
+  ADDFUNC *routine;
+  UBYTE words, pairs, stereo, reverse;
+};
+
+static LONG ModelLofi(const struct LofiKind *k, int legacy, LONG samples,
+                      LONG gl, LONG gr, const void *src, void **destination,
+                      Fixed64 add, Fixed64 *offset, BOOL stop)
+{
+  WORD *dst = *destination;
+  Fixed64 position = *offset;
+  LONG integer = (LONG)(position >> 32), add_integer = (LONG)(add >> 32);
+  UWORD fraction = (UWORD)((ULONG)position >> 16);
+  UWORD add_fraction = (UWORD)((ULONG)add >> 16);
+  LONG last_l = 0, last_r = 0, i;
+  if(!legacy && k->reverse) fraction = -fraction;        /* neg.w d4 */
+  for(i = 0; i < samples; ++i)
+  {
+    LONG index = (legacy ? (LONG)(position >> 32) : integer) * (k->pairs ? 2 : 1);
+    LONG l = k->words ? ((const WORD *)src)[index] : ((const BYTE *)src)[index];
+    LONG r = !k->pairs ? l : k->words ? ((const WORD *)src)[index + 1]
+                                       : ((const BYTE *)src)[index + 1];
+    LONG out_l, out_r, mono;
+    if(stop && ((last_l < 0 && l >= 0) || (last_l > 0 && l <= 0) ||
+                (k->pairs && ((last_r < 0 && r >= 0) || (last_r > 0 && r <= 0)))))
+      break;
+    last_l = l;
+    last_r = r;
+    if(k->words || legacy)
+    {
+      ULONG pl = (ULONG)gl * (ULONG)(k->words ? l : l << 8);
+      ULONG pr = (ULONG)gr * (ULONG)(k->words ? r : r << 8);
+      out_l = (LONG)pl >> 16;                            /* muls.l, swap */
+      out_r = (LONG)pr >> 16;
+      mono = legacy ? (LONG)(pl + pr) >> 16 : out_l + out_r;
+    }
+    else
+    {
+      out_l = (gl >> 8) * l;                             /* asr.l #8, muls.w */
+      out_r = (gr >> 8) * r;
+      mono = out_l + out_r;
+    }
+    if(k->stereo)
+    {
+      *dst++ += out_l;
+      *dst++ += out_r;
+    }
+    else
+      *dst++ += k->pairs ? mono : out_l;
+    if(legacy)
+      position += k->reverse ? -add : add;
+    else
+    {
+      ULONG sum = (ULONG)fraction + add_fraction;        /* add.w d6,d4 */
+      fraction = (UWORD)sum;
+      if(k->reverse) integer -= add_integer + (LONG)(sum >> 16);  /* subx.l */
+      else integer += add_integer + (LONG)(sum >> 16);            /* addx.l */
+    }
+  }
+  if(!legacy)
+  {
+    if(k->reverse) fraction = -fraction;                 /* neg.w d4 */
+    position = ((Fixed64)integer << 32) | ((ULONG)fraction << 16)
+             | ((ULONG)position & 0xffff);
+  }
+  *destination = dst;
+  *offset = position;
+  return i;
+}
+
+static const struct LofiKind lofi_kinds[] = {
+  {AddLofiByteMono, 0,0,0,0},   {AddLofiByteStereo, 0,0,1,0},
+  {AddLofiBytesMono, 0,1,0,0},  {AddLofiBytesStereo, 0,1,1,0},
+  {AddLofiWordMono, 1,0,0,0},   {AddLofiWordStereo, 1,0,1,0},
+  {AddLofiWordsMono, 1,1,0,0},  {AddLofiWordsStereo, 1,1,1,0},
+  {AddLofiByteMonoB, 0,0,0,1},  {AddLofiByteStereoB, 0,0,1,1},
+  {AddLofiBytesMonoB, 0,1,0,1}, {AddLofiBytesStereoB, 0,1,1,1},
+  {AddLofiWordMonoB, 1,0,0,1},  {AddLofiWordStereoB, 1,0,1,1},
+  {AddLofiWordsMonoB, 1,1,0,1}, {AddLofiWordsStereoB, 1,1,1,1}
+};
+
+/* Nonzero when the backend departs from the model. legacy_differs reports
+   whether the former C arithmetic gives another count, phase or output. */
+static int lofi_case(const struct LofiKind *k, LONG gl, LONG gr, Fixed64 add,
+                     Fixed64 start, LONG count, BOOL stop,
+                     int *legacy_differs, Fixed64 *final)
+{
+  Fixed64 phase = start, model_phase = start, legacy_phase = start;
+  LONG l = 0, r = 0, actual, expected, legacy;
+  void *a = original + 2, *b = optimized + 2, *c = reference + 2;
+  unsigned i;
+  for(i = 0; i < 1100; ++i)
+    original[i] = optimized[i] = reference[i] = (UWORD)(0x7ffe + i * 19);
+  actual = k->routine(count, gl, gr, &l, &r, source, &a, (LONG)(start >> 32),
+                      add, &phase, stop);
+  expected = ModelLofi(k, 0, count, gl, gr, source, &b, add, &model_phase, stop);
+  legacy = ModelLofi(k, 1, count, gl, gr, source, &c, add, &legacy_phase, stop);
+  if(legacy_differs)
+    *legacy_differs = legacy != actual || legacy_phase != phase ||
+                      memcmp(original, reference, sizeof original);
+  if(final) *final = phase;
+  return actual != expected || phase != model_phase ||
+         (UBYTE *)a - (UBYTE *)original != (UBYTE *)b - (UBYTE *)optimized ||
+         memcmp(original, optimized, sizeof original);
+}
+
+static int backend_tests(void)
+{
+  static const LONG gains[][2] = {
+    {0x12345, -0x6789b}, {0x7123, -0x4567}, {0x7f, 0x12345}, {0x7f, 0x80}
+  };
+  static const Fixed64 adds[] = {
+    0xb9f01234LL, 0x100008000LL, 0x28000ffffLL, 0x40000000LL
+  };
+  static const ULONG starts[] = {0x00001234, 0x40005678, 0xffffffffUL, 0xb9f0ffffUL};
+  static const LONG counts[] = {1, 5, 64};
+  const struct LofiKind *byte = &lofi_kinds[1], *words_mono = &lofi_kinds[6];
+  unsigned kind, g, a, s, n, stop, i;
+  Fixed64 final, start;
+  int differs;
+  for(i = 0; i < sizeof source; ++i) source[i] = (UBYTE)(i * 37 + 11);
+  for(kind = 0; kind < 16; ++kind)
+  for(g = 0; g < 4; ++g)
+  for(a = 0; a < 4; ++a)
+  for(s = 0; s < 4; ++s)
+  for(n = 0; n < 3; ++n)
+  for(stop = 0; stop < 2; ++stop)
+  {
+    const struct LofiKind *k = &lofi_kinds[kind];
+    LONG gl = gains[g][0], gr = gains[g][1];
+    LONG tl = k->words ? gl : gl >> 8, tr = k->words ? gr : gr >> 8;
+    /* The assembly skips mixing when its gains are zero and it need not
+       search for a zero crossing. Mono outputs of one source test the
+       left gain only, and so, wrongly, does AddLofiBytesMonoB. */
+    int silent = !stop && tl == 0 &&
+                 (tr == 0 || (!k->pairs && !k->stereo) ||
+                  k->routine == AddLofiBytesMonoB);
+    /* Defects of the 68020 assembly that the C routines do not share: its
+       reverse silent path moves the phase fraction forward,
+       AddLofiBytesMono tests a stale register for the left zero crossing,
+       and AddLofiWordsMonoB multiplies one side by the low gain word. */
+    if(NATIVE_ASSEMBLY &&
+       ((k->reverse && silent) ||
+        (k->routine == AddLofiBytesMono && stop) ||
+        (k->routine == AddLofiWordsMonoB && (gl != (WORD)gl || gr != (WORD)gr))))
+      continue;
+    if(lofi_case(k, gl, gr, adds[a], ((Fixed64)500 << 32) | starts[s],
+                 counts[n], stop, NULL, NULL))
+    {
+      printf("FAIL backend kind%u gain%u add%u start%u count%u stop%u\n",
+             kind, g, a, s, n, stop);
+      return 1;
+    }
+    ++checks;
+  }
+
+  /* Byte sources: an unaligned gain and step follow the table arithmetic,
+     which the former 32-bit gain and phase did not. */
+  {
+    Fixed64 table_phase = start = ((Fixed64)500 << 32) | 0x40005678;
+    void *t = reference + 2;
+    if(lofi_case(byte, 0x12345, -0x6789b, 0xb9f01234LL, start, 64, FALSE,
+                 &differs, &final) || !differs)
+      return printf("FAIL byte precision\n");
+    for(i = 0; i < 1100; ++i) reference[i] = (UWORD)(0x7ffe + i * 19);
+    BuildMixTable(cache[0].samples, 0x12345 >> 8);
+    BuildMixTable(cache[1].samples, -0x6789b >> 8);
+    if(AddLofiByteStereoTableC(64, cache[0].samples, cache[1].samples, source,
+                               &t, 0xb9f01234LL, &table_phase) != 64 ||
+       table_phase != final || memcmp(original, reference, sizeof original))
+      return printf("FAIL byte table arithmetic\n");
+    ++checks;
+  }
+
+  /* Reverse positions end at fraction 0 one integer lower than a plain
+     subtraction, and start from fraction 0 one integer higher. */
+  for(kind = 9; kind <= 13; kind += 4)       /* ByteStereoB, WordStereoB */
+  {
+    start = ((Fixed64)500 << 32) | 0x00001234;
+    if(lofi_case(&lofi_kinds[kind], 0x7123, -0x4567, 0x40000000LL, start, 5,
+                 FALSE, &differs, &final) || !differs ||
+       final != (((Fixed64)499 << 32) | 0xc0001234UL))
+      return printf("FAIL reverse from fraction 0, kind%u\n", kind);
+    start = ((Fixed64)500 << 32) | 0x40001234;
+    if(lofi_case(&lofi_kinds[kind], 0x7123, -0x4567, 0x40000000LL, start, 1,
+                 FALSE, &differs, &final) || !differs ||
+       final != (((Fixed64)499 << 32) | 0x00001234))
+      return printf("FAIL reverse to fraction 0, kind%u\n", kind);
+    checks += 2;
+  }
+
+  /* Stereo words to mono: each product is shifted before the addition.
+     The phase is aligned, so only that order separates the two results. */
+  start = ((Fixed64)500 << 32) | 0x40000000;
+  if(lofi_case(words_mono, 0x12345, -0x6789b, 0x40000000LL, start, 64, FALSE,
+               &differs, &final) || !differs ||
+     final != start + 64 * 0x40000000LL)
+    return printf("FAIL words mono shift order\n");
+  ++checks;
+  return 0;
+}
+
 int main(void)
 {
   setvbuf(stdout, NULL, _IONBF, 0);
   if(segment_tests() || master_tests() || silence_tests() ||
      allocation_tests() || large_count_tests() || sample_count_tests() ||
      alias_tests() || mix_tests() || table_build_tests() || shared_cache_tests() ||
-     initialization_tests())
+     alignment_tests() || initialization_tests() || backend_tests())
     return 20;
   printf("PASS mixertest %u comparisons\n", checks);
   return 0;

@@ -1,7 +1,7 @@
 #ifndef AHI_MIXERTABLES_H
 #define AHI_MIXERTABLES_H
 
-/* Shared cache for the 68020 add routine's signed-word gains.
+/* Shared cache for exact signed-word gains in the native byte mixer.
    Zero marks an unused entry; zero-volume channels need no table. */
 struct AHIMixTable
 {
@@ -11,8 +11,7 @@ struct AHIMixTable
 
 void BuildMixTable( WORD *samples, LONG gain );
 
-#if defined(__mc68020__) || defined(__mc68030__) || \
-    defined(__mc68040__) || defined(__mc68060__)
+#if defined(__mc68000__)
 static struct AHIMixTable *
 FindMixTable( struct AHIPrivAudioCtrl *audioctrl, WORD gain,
               struct AHIMixTable *pinned )

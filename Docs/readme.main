@@ -67,10 +67,10 @@ DESCRIPTION
      channels, with stereo panning. LoFi modes use 16-bit output.
      HiFi modes use linear interpolation and 32-bit output.
 
-     On the 68020 and later, 8-bit mono samples can use lookup tables
-     for LoFi stereo mixing without reducing volume precision. The
-     optional cache uses about 1 KiB per channel. If memory is short,
-     mixing continues without it.
+     8-bit mono samples use lookup tables for LoFi stereo mixing
+     without reducing volume precision. The optional cache uses
+     about 1 KiB per channel. If memory is short, mixing continues
+     without it.
      
      * Support for non-realtime mixing
 

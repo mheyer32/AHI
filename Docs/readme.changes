@@ -1,9 +1,11 @@
 
 Changes since last release
 ¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯¯
-    * Faster 8-bit mono to LoFi stereo mixing on the 68020 and later,
-      without reducing volume precision. Unity master volume avoids
-      unnecessary scaling.
+    * Faster 8-bit mono to LoFi stereo mixing, without reducing
+      volume precision. Unity master volume avoids unnecessary scaling.
+
+    * A disabled CPU limit no longer reads the timer in every mixing
+      interrupt.
 
     * Corrected buffer advancement after silent LoFi segments.
 
