@@ -386,8 +386,49 @@ _BuildMixTable:
 70:
 	.endm
 
-	.macro	table_cached_load channels, operation, size=1, pair=0, kind=word, mono=0
+	/* The 68040 and 68060 byte-table entries load each frame's bytes one
+	   load ahead: a table index loaded by the instruction before stalls
+	   the 68060's address stage. d3 (and d7 for byte pairs) holds the
+	   current frame's bytes; d5 counts the loads ahead the call may make,
+	   so it reads only frames the call mixes. */
+	.macro	table_preload_check kind, mono
+	.set	TABLE_PRELOAD,0
+ .if TABLE_WORD_STORES
+  .ifc \kind,word
+   .if \mono == 0
+	.set	TABLE_PRELOAD,1
+   .endif
+  .endif
+ .endif
+	.endm
+
+	.macro	table_preload_load channels, size, pair
  .if \channels == 3
+	move.w	(a2,d3.w*2),d1
+  .if \pair
+	move.w	(a4,d7.w*2),d2
+  .else
+	move.w	(a4,d3.w*2),d2
+  .endif
+ .elseif \pair && \channels == 2
+	move.w	(a2,d7.w*2),d1
+ .else
+	move.w	(a2,d3.w*2),d1
+ .endif
+	subq.l	#1,d5
+	bmi.b	.Ltable_preload\@
+	move.b	\size(a0),d3
+ .if \pair
+	move.b	\size+1(a0),d7
+ .endif
+.Ltable_preload\@:
+	.endm
+
+	.macro	table_cached_load channels, operation, size=1, pair=0, kind=word, mono=0
+	table_preload_check \kind,\mono
+ .if TABLE_PRELOAD
+	table_preload_load \channels,\size,\pair
+ .elseif \channels == 3
 	/* From the 68020, the two 16-bit products form independent chains,
 	   interleaved for the 68060's pipelines. */
   .set	TABLE_INTERLEAVE,0
@@ -498,8 +539,30 @@ _BuildMixTable:
 /* Four output frames per counter branch, retaining products between source
    advances. Carry handlers load only when another output frame needs data. */
 	.macro	table_cached channels, operation, size=1, pair=0, kind=word, mono=0
+	table_preload_check \kind,\mono
+ .if TABLE_PRELOAD
+	/* d5: the source frames after the first that the call reads. The
+	   remainder of the count waits in a3. */
+	move.l	d0,d5
+	subq.l	#1,d5
+	mulu.w	d6,d5
+	moveq	#0,d1
+	move.w	d4,d1
+	add.l	d1,d5
+	clr.w	d5
+	swap	d5
+	moveq	#0,d3
+	move.b	(a0),d3
+  .if \pair
+	move.b	1(a0),d7
+  .endif
+	move.l	d0,d1
+	and.l	#3,d1
+	move.l	d1,a3
+ .else
 	move.l	d0,d5
 	and.l	#3,d5
+ .endif
 	lsr.l	#2,d0
 	beq	20f
 	subq.l	#1,d0
@@ -524,12 +587,25 @@ _BuildMixTable:
 	table_cached_store \channels,\operation,\mono
 	table_branch bcs,14f,\kind,\pair
 	dbra	d0,1b
+ .if TABLE_PRELOAD
+	/* No carry: the products still hold, and d3 already holds the next
+	   frame, so the remainder starts with a store. */
+	move.l	a3,d0
+	table_branch beq,24f,\kind,\pair
+	subq.l	#1,d0
+	bra.b	22f
+ .else
 	bra.b	20f
+ .endif
 14:
 	addq.l	#\size,a0
 	dbra	d0,10b
 20:
+ .if TABLE_PRELOAD
+	move.l	a3,d0
+ .else
 	move.l	d5,d0
+ .endif
 	table_branch beq,24f,\kind,\pair
 	subq.l	#1,d0
 21:
@@ -547,10 +623,23 @@ _BuildMixTable:
 
 /* Explicit-table helper; the common ADDFUNC ABI remains unchanged.
    Stack: count, left table, right table, source, destination**, Add (64),
-   Offset*, channels. \size is the source frame size in bytes, \pair marks
-   a frame with separate left and right samples, \kind the table entries,
-   \mono an output frame of one word. Only forward active segments are
-   dispatched here. */
+   Offset*, channels, loop*. \size is the source frame size in bytes,
+   \pair marks a frame with separate left and right samples, \kind the
+   table entries, \mono an output frame of one word. Only forward active
+   segments are dispatched here.
+
+   A struct TableLoop (mixertables.h) repeats the sound: count runs past
+   the end of sound, and each time it is reached the source pointer moves
+   back to the start, as Mix() does between calls. Mix() passes one only
+   for steps below one, counts up to 65536 and output apart from the
+   sound, so the cached loop mixes every round. */
+TL_LEFT		= 0
+TL_ROUND	= 4
+TL_SAMPLES	= 8
+TL_COMPARE	= 12
+TL_BYTES	= 16
+TL_WRAPS	= 20
+TL_REST		= 24
 	.macro	table_entry name, operation, size=1, pair=0, kind=word, mono=0
 	.globl	\name
 \name:
@@ -575,6 +664,8 @@ _BuildMixTable:
 	bne	.Ltable_regular\@
 	cmp.l	#65536,d0
 	bhi	.Ltable_regular\@
+	move.l	76(sp),d1
+	bne	.Ltable_loop_first\@
  .if \size == 1
 	/* Re-reading is observable if the output overlaps its source. Use the
 	   ordinary loop then; samples bounds the sub-unity source span. Wider
@@ -594,9 +685,10 @@ _BuildMixTable:
 	sub.l	d2,d1
 	cmp.l	d0,d1
 	bcs	.Ltable_regular\@
-.Ltable_cache_source\@:
  .endif
+.Ltable_cache_source\@:
 	table_skip \size
+.Ltable_round\@:
 	cmp.l	#3,72(sp)
 	bne	40f
 	table_cached 3,\operation,\size,\pair,\kind,\mono
@@ -618,6 +710,9 @@ _BuildMixTable:
 42:
 	table_cached 1,\operation,\size,\pair,\kind,\mono
 .Ltable_cached_end\@:
+	move.l	76(sp),d1
+	bne.b	.Ltable_loop_next\@
+.Ltable_cached_done\@:
 	move.l	a0,d3
 	sub.l	52(sp),d3
  .if \size == 2
@@ -626,6 +721,41 @@ _BuildMixTable:
 	lsr.l	#2,d3
  .endif
 	bra	6f
+.Ltable_loop_first\@:
+	move.l	d1,a3
+	clr.l	TL_WRAPS(a3)
+	move.l	TL_ROUND(a3),d1
+	table_skip \size
+	bra.b	.Ltable_loop_count\@
+.Ltable_loop_next\@:
+	/* The end of sound: back to the start, then the frames to the next
+	   end, one fewer when the phase is past the remainder. */
+	move.l	d1,a3
+	move.l	TL_LEFT(a3),d0
+	beq.b	.Ltable_cached_done\@
+	sub.l	TL_BYTES(a3),a0
+	addq.l	#1,TL_WRAPS(a3)
+	move.l	TL_SAMPLES(a3),d1
+	moveq	#0,d2
+	move.w	d4,d2
+	cmp.l	TL_COMPARE(a3),d2
+	ble.b	.Ltable_loop_round\@
+	subq.l	#1,d1
+.Ltable_loop_round\@:
+	move.l	d1,TL_ROUND(a3)
+.Ltable_loop_count\@:
+	/* d0 frames still to mix, d1 to the end of sound. */
+	sub.l	d1,d0
+	bls.b	.Ltable_loop_last\@
+	move.l	d0,TL_LEFT(a3)
+	move.l	d1,d0
+	bra	.Ltable_round\@
+.Ltable_loop_last\@:
+	add.l	d1,d0
+	sub.l	d0,d1
+	move.l	d1,TL_REST(a3)
+	clr.l	TL_LEFT(a3)
+	bra	.Ltable_round\@
 .Ltable_regular\@:
 	tst.w	d6
 	beq	.Ltable_integer\@
@@ -680,9 +810,7 @@ _BuildMixTable:
 	lsr.l	#2,d3
  .endif
 6:
- .if \size != 1
 	move.l	68(sp),a3
- .endif
 	move.l	d3,(a3)
 	move.w	d4,4(a3)
 	move.l	56(sp),a3

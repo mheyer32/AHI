@@ -934,16 +934,17 @@ TableOverlap( struct AHIChannelData *cd, LONG frame, void **dst, LONG samples )
 }
 
 /* A channel's table helper call: the helper, the addresses of its gains
-   or tables, and the output channels it writes. The gains it addresses
-   live here. */
+   or tables, the output channels it writes, and a repeating sound to
+   wrap, if any. The gains it addresses live here. */
 struct TableCall
 {
-  APTR        helper;
-  const void *left;
-  const void *right;
-  LONG        channels;
-  LONG        gains[2];
-  WORD        words[2];
+  APTR              helper;
+  const void       *left;
+  const void       *right;
+  LONG              channels;
+  struct TableLoop *loop;
+  LONG              gains[2];
+  WORD              words[2];
 };
 
 /* Prepare the table path for a segment of the channel. FALSE leaves the
@@ -966,6 +967,7 @@ TablePrepare( struct AHIPrivAudioCtrl *audioctrl, struct AHIChannelData *cd,
            || ( frame != 1 && TableOverlap( cd, frame, dst, samples ) ) ) )
     return FALSE;
   call->channels = left == 0 ? 2 : ( right == 0 ? 1 : 3 );
+  call->loop = NULL;
   if( cd->cd_TableWords )
   {
 #ifdef AHI_MIX_WORD_MULS
@@ -1029,9 +1031,49 @@ TableInvoke( struct AHIChannelData *cd, const struct TableCall *call,
              LONG samples, void **dst )
 {
   return ((LONG (*)( LONG, const void *, const void *, const void *,
-                     void **, Fixed64, Fixed64 *, LONG )) call->helper)(
+                     void **, Fixed64, Fixed64 *, LONG, struct TableLoop * ))
+          call->helper)(
       samples, call->left, call->right,
-      cd->cd_DataStart, dst, cd->cd_Add, &cd->cd_Offset, call->channels );
+      cd->cd_DataStart, dst, cd->cd_Add, &cd->cd_Offset, call->channels,
+      call->loop );
+}
+
+/* Let the helper wrap the channel's repeating sound itself for the rest
+   of the buffer: cd_Samples frames to the next end of sound, then whole
+   rounds. Only for a 16.16 step below one, which the helpers take whole,
+   a sound from its first frame to the end of a frame, NextSamples()
+   having counted this sound, and output apart from the sound's frames. */
+static BOOL
+TableLoopSetup( struct AHIChannelData *cd, LONG samplesleft, void **dst,
+                struct TableLoop *loop )
+{
+  ULONG remainder = (ULONG) cd->cd_LoopRemainder;
+  ULONG frames = (ULONG) ( ( cd->cd_LastOffset + 1 ) >> 32 );
+  ULONG start = (ULONG) cd->cd_DataStart;
+  ULONG dest = (ULONG) *dst;
+
+  if( cd->cd_Add >= ( (Fixed64) 1 << 32 ) || ( cd->cd_Add & 0xffff ) != 0
+      || (ULONG) ( cd->cd_LastOffset + 1 ) != 0 || cd->cd_NextOffset != 0
+      || ( cd->cd_Type & AHIST_BW ) || samplesleft > 65536
+      || cd->cd_LoopAdd != cd->cd_Add
+      || cd->cd_LoopLastOffset != cd->cd_LastOffset
+      || cd->cd_LoopSamples < 2
+      || ( start < dest + 4 * (ULONG) samplesleft
+           && dest < start + cd->cd_TableFrame * frames ) )
+    return FALSE;
+  loop->round = cd->cd_Samples;
+  loop->samples = cd->cd_LoopSamples;
+  /* The phase after an end of sound is below one step: its fraction word
+     and Offset's low 16 bits, which the helpers keep, against the
+     remainder of NextSamples(). */
+  if( ( cd->cd_LoopRemainder >> 32 ) != 0 )
+    loop->compare = 0x7fffffff;
+  else
+    loop->compare = (LONG) ( remainder >> 16 )
+                    - ( ( (ULONG) cd->cd_Offset & 0xffff )
+                        > ( remainder & 0xffff ) ? 1 : 0 );
+  loop->bytes = cd->cd_TableFrame * frames;
+  return TRUE;
 }
 #endif
 
@@ -1313,6 +1355,7 @@ Mix( struct Hook*             unused_Hook,
           /* The table call of this segment, which repeats of the sound
              below reuse. */
           struct TableCall call;
+          struct TableLoop loop;
           BOOL table = FALSE;
 #endif
           BOOL initialize = FALSE;
@@ -1375,10 +1418,25 @@ Mix( struct Hook*             unused_Hook,
                                      samples ) )
                   break;
                 cd->cd_EOS = FALSE;
-                processed = TableInvoke( cd, &call, samples, &dstptr );
+                if( samples < samplesleft
+                    && TableLoopSetup( cd, samplesleft, &dstptr, &loop ) )
+                {
+                  /* The ends of sound left in this buffer pass inside the
+                     helper; none calls a hook. */
+                  call.loop = &loop;
+                  processed = TableInvoke( cd, &call, samplesleft, &dstptr );
+                  call.loop = NULL;
+                  cd->cd_Samples = loop.rest;
+                  if( !cd->cd_FreqDelayed && !cd->cd_SoundDelayed )
+                    cd->cd_DelayedSamples = loop.round;
+                }
+                else
+                {
+                  processed = TableInvoke( cd, &call, samples, &dstptr );
+                  cd->cd_Samples -= processed;
+                }
                 if( initialize )
                   unwritten = dstptr;
-                cd->cd_Samples -= processed;
                 samplesleft    -= processed;
                 if( cd->cd_Samples != 0 )
                   break;

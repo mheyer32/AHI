@@ -124,8 +124,8 @@ static int segment_tests(void)
   {
     Fixed64 offset = 0x123456789abcdefLL;
     void *dst = original;
-    if(AddLofiByteStereoTable(0, NULL, NULL, NULL, &dst, 0, &offset, 3) != 0 ||
-       WriteLofiByteStereoTable(0, NULL, NULL, NULL, &dst, 0, &offset, 3) != 0 ||
+    if(AddLofiByteStereoTable(0, NULL, NULL, NULL, &dst, 0, &offset, 3, NULL) != 0 ||
+       WriteLofiByteStereoTable(0, NULL, NULL, NULL, &dst, 0, &offset, 3, NULL) != 0 ||
        dst != original || offset != 0x123456789abcdefLL) return 1;
     ++checks;
   }
@@ -384,7 +384,7 @@ static int large_count_tests(void)
     dst = buffer + 2;
     if((overwrite ? WriteLofiByteStereoTable : AddLofiByteStereoTable)(
            count, cache[0].samples, cache[1].samples, data, &dst,
-           adds[rate], &offset, 3) != count ||
+           adds[rate], &offset, 3, NULL) != count ||
        dst != buffer + 2 + 2*count ||
        offset != 0xffffabcdLL + (Fixed64)count * adds[rate] ||
        buffer[0] != 0x5a5a || buffer[1] != 0x5a5a ||
@@ -511,7 +511,7 @@ static int alias_tests(void)
                       0, adds[rate], &aphase, FALSE);
     if(AddLofiByteStereoTable(32, cache[0].samples, cache[1].samples,
                              (UBYTE *)optimized + source_offsets[n], &b,
-                             adds[rate], &bphase, 3) != 32 ||
+                             adds[rate], &bphase, 3, NULL) != 32 ||
        aphase != bphase ||
        (UBYTE *)a - (UBYTE *)original != (UBYTE *)b - (UBYTE *)optimized ||
        memcmp(original, optimized, sizeof original))
@@ -1688,18 +1688,28 @@ static int stream_tests(void)
   static const LONG scales[4][2] = {
     { 0x800, 0 }, { 0x600, 0x200 }, { 0x200, 0x600 }, { 0, 0x800 }
   };
-  static BYTE wave[256];
+  /* Mono output from 8-bit samples, then stereo output from 8-bit,
+     8-bit pairs, 16-bit and 16-bit pairs. */
+  static ADDFUNC *const routines[5] = {
+    AddLofiByteMono, AddLofiByteStereo, AddLofiBytesStereo,
+    AddLofiWordStereo, AddLofiWordsStereo
+  };
+  static const ULONG types[5] = {
+    AHIST_M8S, AHIST_M8S, AHIST_S8S, AHIST_M16S, AHIST_S16S
+  };
+  static WORD wave[512];
   static UWORD out[3][2 * 882 + 8];
-  unsigned type, pass, channel, call, i;
+  unsigned kind, coarse, pass, channel, call, i;
 
-  for(i = 0; i < sizeof wave; ++i) wave[i] = (BYTE)(i * 37 ^ (i >> 3));
-  for(type = 0; type < 2; ++type)
+  for(i = 0; i < 512; ++i) wave[i] = (WORD)(i * 9277 ^ (i >> 3) * 4111);
+  for(kind = 0; kind < 5; ++kind)
+  for(coarse = 0; coarse < 2; ++coarse)
   {
     struct AHIPrivAudioCtrl ac[3];
     struct AHIChannelData cd[3][4];
     struct Hook hook;
     struct AHIMixTable tables[8];
-    ADDFUNC *routine = type ? AddLofiByteStereo : AddLofiByteMono;
+    BOOL stereo = kind != 0;
 
     memset(ac, 0, sizeof ac);
     memset(cd, 0, sizeof cd);
@@ -1711,9 +1721,9 @@ static int stream_tests(void)
     {
       struct AHIPrivAudioCtrl *a = &ac[pass];
       a->ac.ahiac_Channels = 4;
-      a->ac.ahiac_BuffType = type ? AHIST_S16S : AHIST_M16S;
+      a->ac.ahiac_BuffType = stereo ? AHIST_S16S : AHIST_M16S;
       a->ac.ahiac_BuffSamples = 882;
-      a->ahiac_BuffSizeNow = 882 * (type ? 4 : 2);
+      a->ahiac_BuffSizeNow = 882 * (stereo ? 4 : 2);
       a->ahiac_SetMasterVolume = 0x10000;
       a->ahiac_MixTables = pass ? tables : NULL;
       a->ahiac_WetList = &cd[pass][0];
@@ -1721,24 +1731,31 @@ static int stream_tests(void)
       for(channel = 0; channel < 4; ++channel)
       {
         struct AHIChannelData *c = &cd[pass][channel];
+        /* 16-bit pairs reach gains beyond a WORD on two voices. */
+        LONG gain = kind == 4 && (channel == 0 || channel == 3) ? 0x30 : 1;
         c->cd_Succ = channel < 3 ? c + 1 : NULL;
         c->cd_ChannelNo = channel;
         c->cd_FreqOK = c->cd_NextFreqOK = TRUE;
         c->cd_SoundOK = c->cd_NextSoundOK = TRUE;
         c->cd_DataStart = c->cd_NextDataStart = wave;
-        c->cd_Type = c->cd_NextType = AHIST_M8S;
-        c->cd_AddRoutine = c->cd_NextAddRoutine = (APTR)routine;
-        c->cd_Add = c->cd_NextAdd = ((Fixed64)rates[channel] << 32) / 22050;
+        c->cd_Type = c->cd_NextType = types[kind];
+        c->cd_AddRoutine = c->cd_NextAddRoutine = (APTR)routines[kind];
+        /* Steps as ahi.device sets them, 16.16, which the helpers wrap
+           themselves, and full precision. */
+        c->cd_Add = c->cd_NextAdd = coarse
+          ? (Fixed64)((rates[channel] << 16) / 22050) << 16
+          : ((Fixed64)rates[channel] << 32) / 22050;
         c->cd_LastOffset = c->cd_NextLastOffset = ((Fixed64)256 << 32) - 1;
-        /* Each voice repeats from its own first frame, as an offset
-           passed to AHI_SetSound() makes it. */
-        c->cd_Offset = c->cd_NextOffset = (Fixed64)(channel * 3) << 32;
-        c->cd_FirstOffsetI = channel * 3;
-        c->cd_Samples = CalcSamples(c->cd_Add, AHIST_M8S, c->cd_LastOffset,
+        /* With full precision each voice repeats from its own first
+           frame, as an offset passed to AHI_SetSound() makes it. */
+        c->cd_Offset = c->cd_NextOffset = coarse ? 0 : (Fixed64)(channel * 3) << 32;
+        c->cd_FirstOffsetI = coarse ? 0 : channel * 3;
+        c->cd_Samples = CalcSamples(c->cd_Add, c->cd_Type, c->cd_LastOffset,
                                     c->cd_Offset);
-        c->cd_ScaleLeft = c->cd_NextScaleLeft = type
-          ? scales[channel][0] : scales[channel][0] + scales[channel][1];
-        c->cd_ScaleRight = c->cd_NextScaleRight = type ? scales[channel][1] : 0;
+        c->cd_ScaleLeft = c->cd_NextScaleLeft = gain * (stereo
+          ? scales[channel][0] : scales[channel][0] + scales[channel][1]);
+        c->cd_ScaleRight = c->cd_NextScaleRight =
+          stereo ? gain * scales[channel][1] : 0;
       }
     }
     for(call = 0; call < 6; ++call)
@@ -1751,8 +1768,8 @@ static int stream_tests(void)
         if(memcmp(out[0], out[pass], sizeof out[0]))
         {
           for(i = 0; i < 2 * 882 && out[0][i] == out[pass][i]; ++i);
-          printf("FAIL stream type%u call%u pass%u word%u %04x %04x\n",
-                 type, call, pass, i, out[0][i], out[pass][i]);
+          printf("FAIL stream kind%u coarse%u call%u pass%u word%u %04x %04x\n",
+                 kind, coarse, call, pass, i, out[0][i], out[pass][i]);
           return 1;
         }
         ++checks;
@@ -1764,8 +1781,8 @@ static int stream_tests(void)
            c->cd_DelayedSamples != f->cd_DelayedSamples ||
            c->cd_FirstOffsetI != f->cd_FirstOffsetI)
         {
-          printf("FAIL stream type%u call%u channel%u state\n",
-                 type, call, channel);
+          printf("FAIL stream kind%u coarse%u call%u channel%u state\n",
+                 kind, coarse, call, channel);
           return 1;
         }
         ++checks;

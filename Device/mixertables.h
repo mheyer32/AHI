@@ -11,6 +11,22 @@ struct AHIMixTable
 
 void BuildMixTable( WORD *samples, LONG gain );
 
+/* A sound that repeats during one helper call: at each end of sound the
+   helper moves the source back by bytes and mixes the next round, of
+   samples frames, or one fewer when the phase word exceeds compare. The
+   helper writes left, round, wraps (ends passed) and rest (frames left
+   in the last round). Offsets are fixed in mixertables_68k.i. */
+struct TableLoop
+{
+  LONG left;
+  LONG round;
+  LONG samples;
+  LONG compare;
+  LONG bytes;
+  LONG wraps;
+  LONG rest;
+};
+
 #if defined(__mc68000__)
 static struct AHIMixTable *
 FindMixTable( struct AHIPrivAudioCtrl *audioctrl, WORD gain,
@@ -71,34 +87,42 @@ AddLofiByteStereoTableC( LONG samples, const WORD *left, const WORD *right,
 
 LONG AddLofiByteStereoTable( LONG samples, const WORD *left, const WORD *right,
                             const UBYTE *src, void **destination,
-                            Fixed64 add, Fixed64 *offset, LONG channels );
+                            Fixed64 add, Fixed64 *offset, LONG channels,
+                            struct TableLoop *loop );
 /* Initialize complete stereo frames, including a zero-gain side. Unlike Add,
    Write is only used for an unwritten, nonaliasing first-wet-channel segment. */
 LONG WriteLofiByteStereoTable( LONG samples, const WORD *left, const WORD *right,
                               const UBYTE *src, void **destination,
-                              Fixed64 add, Fixed64 *offset, LONG channels );
+                              Fixed64 add, Fixed64 *offset, LONG channels,
+                              struct TableLoop *loop );
 
 LONG AddLofiBytesStereoTable( LONG samples, const WORD *left, const WORD *right,
                               const UBYTE *src, void **destination,
-                              Fixed64 add, Fixed64 *offset, LONG channels );
+                              Fixed64 add, Fixed64 *offset, LONG channels,
+                              struct TableLoop *loop );
 LONG WriteLofiBytesStereoTable( LONG samples, const WORD *left, const WORD *right,
                                 const UBYTE *src, void **destination,
-                                Fixed64 add, Fixed64 *offset, LONG channels );
+                                Fixed64 add, Fixed64 *offset, LONG channels,
+                                struct TableLoop *loop );
 
 #ifdef AHI_MIX_MONO_TABLES
 /* Mono output, one word per frame, on the 68000 and 68010. */
 LONG AddLofiByteMonoTable( LONG samples, const WORD *left, const WORD *right,
                            const UBYTE *src, void **destination,
-                           Fixed64 add, Fixed64 *offset, LONG channels );
+                           Fixed64 add, Fixed64 *offset, LONG channels,
+                           struct TableLoop *loop );
 LONG WriteLofiByteMonoTable( LONG samples, const WORD *left, const WORD *right,
                              const UBYTE *src, void **destination,
-                             Fixed64 add, Fixed64 *offset, LONG channels );
+                             Fixed64 add, Fixed64 *offset, LONG channels,
+                             struct TableLoop *loop );
 LONG AddLofiBytesMonoTable( LONG samples, const WORD *left, const WORD *right,
                             const UBYTE *src, void **destination,
-                            Fixed64 add, Fixed64 *offset, LONG channels );
+                            Fixed64 add, Fixed64 *offset, LONG channels,
+                            struct TableLoop *loop );
 LONG WriteLofiBytesMonoTable( LONG samples, const WORD *left, const WORD *right,
                               const UBYTE *src, void **destination,
-                              Fixed64 add, Fixed64 *offset, LONG channels );
+                              Fixed64 add, Fixed64 *offset, LONG channels,
+                              struct TableLoop *loop );
 #endif
 
 #if defined(AHI_MIX_WORD_MULS) || defined(AHI_MIX_LONG_MULS)
@@ -106,16 +130,20 @@ LONG WriteLofiBytesMonoTable( LONG samples, const WORD *left, const WORD *right,
    address the gains, from -0x8000 to 0x7fff. */
 LONG AddLofiWordStereoMul( LONG samples, const WORD *left, const WORD *right,
                            const WORD *src, void **destination,
-                           Fixed64 add, Fixed64 *offset, LONG channels );
+                           Fixed64 add, Fixed64 *offset, LONG channels,
+                           struct TableLoop *loop );
 LONG WriteLofiWordStereoMul( LONG samples, const WORD *left, const WORD *right,
                              const WORD *src, void **destination,
-                             Fixed64 add, Fixed64 *offset, LONG channels );
+                             Fixed64 add, Fixed64 *offset, LONG channels,
+                             struct TableLoop *loop );
 LONG AddLofiWordsStereoMul( LONG samples, const WORD *left, const WORD *right,
                             const WORD *src, void **destination,
-                            Fixed64 add, Fixed64 *offset, LONG channels );
+                            Fixed64 add, Fixed64 *offset, LONG channels,
+                            struct TableLoop *loop );
 LONG WriteLofiWordsStereoMul( LONG samples, const WORD *left, const WORD *right,
                               const WORD *src, void **destination,
-                              Fixed64 add, Fixed64 *offset, LONG channels );
+                              Fixed64 add, Fixed64 *offset, LONG channels,
+                              struct TableLoop *loop );
 #endif
 
 #ifdef AHI_MIX_WORD_MULS
@@ -123,40 +151,52 @@ LONG WriteLofiWordsStereoMul( LONG samples, const WORD *left, const WORD *right,
    take gains from 0x8000 to 0x17fff, less 0x10000. */
 LONG AddLofiWordMonoMul( LONG samples, const WORD *left, const WORD *right,
                          const WORD *src, void **destination,
-                         Fixed64 add, Fixed64 *offset, LONG channels );
+                         Fixed64 add, Fixed64 *offset, LONG channels,
+                         struct TableLoop *loop );
 LONG WriteLofiWordMonoMul( LONG samples, const WORD *left, const WORD *right,
                            const WORD *src, void **destination,
-                           Fixed64 add, Fixed64 *offset, LONG channels );
+                           Fixed64 add, Fixed64 *offset, LONG channels,
+                           struct TableLoop *loop );
 LONG AddLofiWordsMonoMul( LONG samples, const WORD *left, const WORD *right,
                           const WORD *src, void **destination,
-                          Fixed64 add, Fixed64 *offset, LONG channels );
+                          Fixed64 add, Fixed64 *offset, LONG channels,
+                          struct TableLoop *loop );
 LONG WriteLofiWordsMonoMul( LONG samples, const WORD *left, const WORD *right,
                             const WORD *src, void **destination,
-                            Fixed64 add, Fixed64 *offset, LONG channels );
+                            Fixed64 add, Fixed64 *offset, LONG channels,
+                            struct TableLoop *loop );
 LONG AddLofiWordStereoMulHigh( LONG samples, const WORD *left, const WORD *right,
                                const WORD *src, void **destination,
-                               Fixed64 add, Fixed64 *offset, LONG channels );
+                               Fixed64 add, Fixed64 *offset, LONG channels,
+                               struct TableLoop *loop );
 LONG WriteLofiWordStereoMulHigh( LONG samples, const WORD *left, const WORD *right,
                                  const WORD *src, void **destination,
-                                 Fixed64 add, Fixed64 *offset, LONG channels );
+                                 Fixed64 add, Fixed64 *offset, LONG channels,
+                                 struct TableLoop *loop );
 LONG AddLofiWordsStereoMulHigh( LONG samples, const WORD *left, const WORD *right,
                                 const WORD *src, void **destination,
-                                Fixed64 add, Fixed64 *offset, LONG channels );
+                                Fixed64 add, Fixed64 *offset, LONG channels,
+                                struct TableLoop *loop );
 LONG WriteLofiWordsStereoMulHigh( LONG samples, const WORD *left, const WORD *right,
                                   const WORD *src, void **destination,
-                                  Fixed64 add, Fixed64 *offset, LONG channels );
+                                  Fixed64 add, Fixed64 *offset, LONG channels,
+                                  struct TableLoop *loop );
 LONG AddLofiWordMonoMulHigh( LONG samples, const WORD *left, const WORD *right,
                              const WORD *src, void **destination,
-                             Fixed64 add, Fixed64 *offset, LONG channels );
+                             Fixed64 add, Fixed64 *offset, LONG channels,
+                             struct TableLoop *loop );
 LONG WriteLofiWordMonoMulHigh( LONG samples, const WORD *left, const WORD *right,
                                const WORD *src, void **destination,
-                               Fixed64 add, Fixed64 *offset, LONG channels );
+                               Fixed64 add, Fixed64 *offset, LONG channels,
+                               struct TableLoop *loop );
 LONG AddLofiWordsMonoMulHigh( LONG samples, const WORD *left, const WORD *right,
                               const WORD *src, void **destination,
-                              Fixed64 add, Fixed64 *offset, LONG channels );
+                              Fixed64 add, Fixed64 *offset, LONG channels,
+                              struct TableLoop *loop );
 LONG WriteLofiWordsMonoMulHigh( LONG samples, const WORD *left, const WORD *right,
                                 const WORD *src, void **destination,
-                                Fixed64 add, Fixed64 *offset, LONG channels );
+                                Fixed64 add, Fixed64 *offset, LONG channels,
+                                struct TableLoop *loop );
 #endif
 
 #ifdef AHI_MIX_LONG_MULS
@@ -164,35 +204,45 @@ LONG WriteLofiWordsMonoMulHigh( LONG samples, const WORD *left, const WORD *righ
    the LONG scales. */
 LONG AddLofiWordStereoMulL( LONG samples, const LONG *left, const LONG *right,
                             const WORD *src, void **destination,
-                            Fixed64 add, Fixed64 *offset, LONG channels );
+                            Fixed64 add, Fixed64 *offset, LONG channels,
+                            struct TableLoop *loop );
 LONG WriteLofiWordStereoMulL( LONG samples, const LONG *left, const LONG *right,
                               const WORD *src, void **destination,
-                              Fixed64 add, Fixed64 *offset, LONG channels );
+                              Fixed64 add, Fixed64 *offset, LONG channels,
+                              struct TableLoop *loop );
 LONG AddLofiWordsStereoMulL( LONG samples, const LONG *left, const LONG *right,
                              const WORD *src, void **destination,
-                             Fixed64 add, Fixed64 *offset, LONG channels );
+                             Fixed64 add, Fixed64 *offset, LONG channels,
+                             struct TableLoop *loop );
 LONG WriteLofiWordsStereoMulL( LONG samples, const LONG *left, const LONG *right,
                                const WORD *src, void **destination,
-                               Fixed64 add, Fixed64 *offset, LONG channels );
+                               Fixed64 add, Fixed64 *offset, LONG channels,
+                               struct TableLoop *loop );
 /* Additions for the 68040 and 68060, which store each word on its own. */
 LONG AddLofiByteStereoTable040( LONG samples, const WORD *left, const WORD *right,
                                 const UBYTE *src, void **destination,
-                                Fixed64 add, Fixed64 *offset, LONG channels );
+                                Fixed64 add, Fixed64 *offset, LONG channels,
+                                struct TableLoop *loop );
 LONG AddLofiBytesStereoTable040( LONG samples, const WORD *left, const WORD *right,
                                  const UBYTE *src, void **destination,
-                                 Fixed64 add, Fixed64 *offset, LONG channels );
+                                 Fixed64 add, Fixed64 *offset, LONG channels,
+                                 struct TableLoop *loop );
 LONG AddLofiWordStereoMul040( LONG samples, const WORD *left, const WORD *right,
                               const WORD *src, void **destination,
-                              Fixed64 add, Fixed64 *offset, LONG channels );
+                              Fixed64 add, Fixed64 *offset, LONG channels,
+                              struct TableLoop *loop );
 LONG AddLofiWordsStereoMul040( LONG samples, const WORD *left, const WORD *right,
                                const WORD *src, void **destination,
-                               Fixed64 add, Fixed64 *offset, LONG channels );
+                               Fixed64 add, Fixed64 *offset, LONG channels,
+                               struct TableLoop *loop );
 LONG AddLofiWordStereoMulL040( LONG samples, const LONG *left, const LONG *right,
                                const WORD *src, void **destination,
-                               Fixed64 add, Fixed64 *offset, LONG channels );
+                               Fixed64 add, Fixed64 *offset, LONG channels,
+                               struct TableLoop *loop );
 LONG AddLofiWordsStereoMulL040( LONG samples, const LONG *left, const LONG *right,
                                 const WORD *src, void **destination,
-                                Fixed64 add, Fixed64 *offset, LONG channels );
+                                Fixed64 add, Fixed64 *offset, LONG channels,
+                                struct TableLoop *loop );
 #endif
 
 #endif
