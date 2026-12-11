@@ -14,6 +14,9 @@
 
 @c Set ahiver and docver to current release version
 @include ahiusr.ver
+@c The .ver rule takes docver from an RCS $Id line, which git leaves
+@c empty, so the document version is the release version.
+@set docver @value{ahiver}
 
 
 @c Part 2: Summary Description and Copyright
