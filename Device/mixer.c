@@ -1396,6 +1396,7 @@ Mix( struct Hook*             unused_Hook,
             table = TablePrepare( audioctrl, cd, samples, &dstptr, FALSE,
                                   initialize, &call );
             if( table && samples < samplesleft
+                && (ULONG) ( cd->cd_Add >> 32 ) == 0
                 && cd->cd_LoopChanges == cd->cd_Changes + 1
                 && audioctrl->ac.ahiac_SoundFunc == NULL
                 && cd->cd_AntiClickCount == 0
