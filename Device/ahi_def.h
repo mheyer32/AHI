@@ -214,8 +214,9 @@ struct AHIChannelData
   Fixed64 cd_LoopLastOffset;
   Fixed64 cd_LoopRemainder;
   LONG    cd_LoopSamples;
-  /* Every AHI_SetVol(), AHI_SetFreq(), AHI_SetSound() and master volume
-     change counts here. Mix() keeps the count plus one after an end of
+  /* AHI_SetSound(), master volume changes, and AHI_SetVol() and
+     AHI_SetFreq() calls that leave the next fields apart from the current
+     ones count here. Mix() keeps the count plus one after an end of
      sound; while that still matches, the next one repeats the sound and
      has no fields to copy. */
   ULONG   cd_Changes;

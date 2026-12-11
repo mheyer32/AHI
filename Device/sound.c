@@ -156,8 +156,10 @@ _AHI_SetVol ( UWORD                    channel,
   AHIsub_Disable(&audioctrl->ac);
 
   /* Mix() repeats a looping sound without copying its fields while
-     this count stays the same. */
-  ++cd->cd_Changes;
+     cd_Changes stays the same. A change that takes effect at once leaves
+     the next fields equal to the current ones and does not count. */
+  if( !( flags & AHISF_IMM ) || cd->cd_DelayedType != cd->cd_NextType )
+    ++cd->cd_Changes;
 
   cd->cd_NextVolumeLeft  = ((volume >> 1) * ((0x10000 - abs(pan)) >> 1)) >> (16 - 2);
   cd->cd_NextVolumeRight = ((volume >> 1) * (pan >> 1)) >> (16 - 2);
@@ -209,6 +211,7 @@ _AHI_SetVol ( UWORD                    channel,
     else
     {
       cd->cd_VolDelayed = TRUE;
+      ++cd->cd_Changes;
     }
   }
 
@@ -325,7 +328,9 @@ _AHI_SetFreq ( UWORD                    channel,
   
   AHIsub_Disable(&audioctrl->ac);
 
-  ++cd->cd_Changes;
+  /* As in AHI_SetVol(), only a change that waits counts. */
+  if( !( flags & AHISF_IMM ) )
+    ++cd->cd_Changes;
 
   cd->cd_NextAdd = (Fixed64) add << 16;
 
@@ -364,6 +369,7 @@ _AHI_SetFreq ( UWORD                    channel,
     else
     {
       cd->cd_FreqDelayed = TRUE;
+      ++cd->cd_Changes;
     }
   }
 
