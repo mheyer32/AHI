@@ -24,5 +24,8 @@ Changes since last release
     * A separate 68000 build is available again. The default m68k build
       still requires a 68020 or better.
 
+    * On a 68000 or 68010, the default audio mode is a LoFi mode, as it
+      was in version 4. HiFi modes cannot be mixed in real time there.
+
 For a full log of everything that has been updated, see the
 ChangeLog file.
