@@ -101,10 +101,9 @@ LONG WriteLofiBytesMonoTable( LONG samples, const WORD *left, const WORD *right,
                               Fixed64 add, Fixed64 *offset, LONG channels );
 #endif
 
-#ifdef AHI_MIX_WORD_MULS
-/* 16-bit sources on the 68000 and 68010, one muls.w per sample. left and
-   right address the gains, from -0x8000 to 0x7fff; the High helpers take
-   gains from 0x8000 to 0x17fff, less 0x10000. */
+#if defined(AHI_MIX_WORD_MULS) || defined(AHI_MIX_LONG_MULS)
+/* 16-bit sources to stereo output, one muls.w per sample. left and right
+   address the gains, from -0x8000 to 0x7fff. */
 LONG AddLofiWordStereoMul( LONG samples, const WORD *left, const WORD *right,
                            const WORD *src, void **destination,
                            Fixed64 add, Fixed64 *offset, LONG channels );
@@ -117,6 +116,11 @@ LONG AddLofiWordsStereoMul( LONG samples, const WORD *left, const WORD *right,
 LONG WriteLofiWordsStereoMul( LONG samples, const WORD *left, const WORD *right,
                               const WORD *src, void **destination,
                               Fixed64 add, Fixed64 *offset, LONG channels );
+#endif
+
+#ifdef AHI_MIX_WORD_MULS
+/* 16-bit sources to mono output on the 68000 and 68010; the High helpers
+   take gains from 0x8000 to 0x17fff, less 0x10000. */
 LONG AddLofiWordMonoMul( LONG samples, const WORD *left, const WORD *right,
                          const WORD *src, void **destination,
                          Fixed64 add, Fixed64 *offset, LONG channels );
@@ -151,6 +155,42 @@ LONG AddLofiWordsMonoMulHigh( LONG samples, const WORD *left, const WORD *right,
                               const WORD *src, void **destination,
                               Fixed64 add, Fixed64 *offset, LONG channels );
 LONG WriteLofiWordsMonoMulHigh( LONG samples, const WORD *left, const WORD *right,
+                                const WORD *src, void **destination,
+                                Fixed64 add, Fixed64 *offset, LONG channels );
+#endif
+
+#ifdef AHI_MIX_LONG_MULS
+/* 16-bit sources at other gains from the 68020: left and right address
+   the LONG scales. */
+LONG AddLofiWordStereoMulL( LONG samples, const LONG *left, const LONG *right,
+                            const WORD *src, void **destination,
+                            Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiWordStereoMulL( LONG samples, const LONG *left, const LONG *right,
+                              const WORD *src, void **destination,
+                              Fixed64 add, Fixed64 *offset, LONG channels );
+LONG AddLofiWordsStereoMulL( LONG samples, const LONG *left, const LONG *right,
+                             const WORD *src, void **destination,
+                             Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiWordsStereoMulL( LONG samples, const LONG *left, const LONG *right,
+                               const WORD *src, void **destination,
+                               Fixed64 add, Fixed64 *offset, LONG channels );
+/* Additions for the 68040 and 68060, which store each word on its own. */
+LONG AddLofiByteStereoTable040( LONG samples, const WORD *left, const WORD *right,
+                                const UBYTE *src, void **destination,
+                                Fixed64 add, Fixed64 *offset, LONG channels );
+LONG AddLofiBytesStereoTable040( LONG samples, const WORD *left, const WORD *right,
+                                 const UBYTE *src, void **destination,
+                                 Fixed64 add, Fixed64 *offset, LONG channels );
+LONG AddLofiWordStereoMul040( LONG samples, const WORD *left, const WORD *right,
+                              const WORD *src, void **destination,
+                              Fixed64 add, Fixed64 *offset, LONG channels );
+LONG AddLofiWordsStereoMul040( LONG samples, const WORD *left, const WORD *right,
+                               const WORD *src, void **destination,
+                               Fixed64 add, Fixed64 *offset, LONG channels );
+LONG AddLofiWordStereoMulL040( LONG samples, const LONG *left, const LONG *right,
+                               const WORD *src, void **destination,
+                               Fixed64 add, Fixed64 *offset, LONG channels );
+LONG AddLofiWordsStereoMulL040( LONG samples, const LONG *left, const LONG *right,
                                 const WORD *src, void **destination,
                                 Fixed64 add, Fixed64 *offset, LONG channels );
 #endif

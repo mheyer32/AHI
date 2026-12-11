@@ -169,31 +169,44 @@ _BuildMixTable:
  .endif
 	.endm
 
-	/* One 16-bit sample at byte \offset of the frame, times the WORD that
-	   \table addresses, as (gain * sample) >> 16. kind mul holds the gain
-	   itself; mulhigh holds gain - 0x10000 for gains from 0x8000, whose
-	   product needs the sample added to its upper word. For the 68000 and
-	   68010, whose loops address wider frames through a3. */
+	/* One 16-bit sample at byte \offset of the frame, times the gain that
+	   \table addresses, as (gain * sample) >> 16. On the 68000 and 68010,
+	   kind mul holds a WORD gain and mulhigh holds gain - 0x10000 for gains
+	   from 0x8000, whose product needs the sample added to its upper word.
+	   From the 68020, kind mull holds the LONG scale. */
 	.macro	table_mul_product kind, table, destination, offset, size, integer
  .ifc \kind,mulhigh
-	table_mul_load d7,\offset,\integer
+	table_mul_load d7,\offset,\integer,\size
 	move.w	d7,\destination
- .else
-	table_mul_load \destination,\offset,\integer
- .endif
 	muls.w	(\table),\destination
 	swap	\destination
- .ifc \kind,mulhigh
 	add.w	d7,\destination
+ .else
+  .ifc \kind,mul
+	table_mul_load \destination,\offset,\integer,\size
+	muls.w	(\table),\destination
+  .else
+	table_mul_load \destination,\offset,\integer,\size
+	ext.l	\destination
+	muls.l	(\table),\destination
+  .endif
+	swap	\destination
  .endif
 	.endm
 
-	.macro	table_mul_load destination, offset, integer
+	/* The 68000 and 68010 address wider frames through a3. */
+	.macro	table_mul_load destination, offset, integer, size
  .if \integer != 0
   .if \offset == 0
 	move.w	(a0),\destination
   .else
 	move.w	\offset(a0),\destination
+  .endif
+ .elseif CPU >= 68020
+  .if \offset == 0
+	move.w	(a0,d3.l*\size),\destination
+  .else
+	move.w	\offset(a0,d3.l*\size),\destination
   .endif
  .elseif \offset == 0
 	move.w	(a3),\destination
@@ -375,8 +388,35 @@ _BuildMixTable:
 
 	.macro	table_cached_load channels, operation, size=1, pair=0, kind=word, mono=0
  .if \channels == 3
+	/* From the 68020, the two 16-bit products form independent chains,
+	   interleaved for the 68060's pipelines. */
+  .set	TABLE_INTERLEAVE,0
+  .ifc \kind,mull
+  .set	TABLE_INTERLEAVE,1
+  .endif
+  .ifc \kind,mul
+  .if CPU >= 68020
+  .set	TABLE_INTERLEAVE,1
+  .endif
+  .endif
+  .if TABLE_INTERLEAVE
+	table_mul_load d1,0,1,\size
+	table_mul_load d2,2*\pair,1,\size
+   .ifc \kind,mull
+	ext.l	d1
+	ext.l	d2
+	muls.l	(a2),d1
+	muls.l	(a4),d2
+   .else
+	muls.w	(a2),d1
+	muls.w	(a4),d2
+   .endif
+	swap	d1
+	swap	d2
+  .else
 	table_left_product \kind,a2,d1,\size,1
 	table_right_product \kind,a4,d2,\size,\pair,1
+  .endif
   .if \mono
 	add.w	d2,d1
   .endif
@@ -419,11 +459,18 @@ _BuildMixTable:
  .endif
 	.endm
 
+	/* Entries assembled with TABLE_WORD_STORES set, for the 68040 and
+	   68060, add each word in place: their caches make that cheaper than
+	   the 32-bit read and write. */
 	.macro	table_cached_store channels, operation, mono=0
  .if \mono
 	\operation\().w	d1,(a1)+
  .elseif \channels == 3
  .ifc \operation,add
+  .if TABLE_WORD_STORES
+	add.w	d1,(a1)+
+	add.w	d2,(a1)+
+  .else
 	/* One stereo read/write uses the 020's 32-bit bus; independent WORD
 	   additions retain wraparound without carrying right into left. */
 	move.l	(a1),d3
@@ -432,6 +479,7 @@ _BuildMixTable:
 	add.w	d1,d3
 	swap	d3
 	move.l	d3,(a1)+
+  .endif
  .else
 	\operation\().w	d1,(a1)+
 	\operation\().w	d2,(a1)+
@@ -527,19 +575,12 @@ _BuildMixTable:
 	bne	.Ltable_regular\@
 	cmp.l	#65536,d0
 	bhi	.Ltable_regular\@
-	/* Re-reading is observable if the output overlaps its source. Use the
-	   ordinary loop then; samples bounds the sub-unity source span. */
  .if \size == 1
+	/* Re-reading is observable if the output overlaps its source. Use the
+	   ordinary loop then; samples bounds the sub-unity source span. Wider
+	   frames never overlap: the mixer keeps the routine for those. */
 	move.l	a0,d2
 	add.l	d3,d2
- .else
-	move.l	d3,d2
-  .if \size == 4
-	add.l	d2,d2
-  .endif
-	add.l	d2,d2
-	add.l	a0,d2
- .endif
 	cmp.l	a1,d2
 	bcs.b	.Ltable_source_before\@
 	sub.l	a1,d2
@@ -551,16 +592,10 @@ _BuildMixTable:
 .Ltable_source_before\@:
 	move.l	a1,d1
 	sub.l	d2,d1
- .if \size != 1
-  .if \size == 2
-	lsr.l	#1,d1
-  .else
-	lsr.l	#2,d1
-  .endif
- .endif
 	cmp.l	d0,d1
 	bcs	.Ltable_regular\@
 .Ltable_cache_source\@:
+ .endif
 	table_skip \size
 	cmp.l	#3,72(sp)
 	bne	40f
@@ -625,7 +660,7 @@ _BuildMixTable:
 	cmp.l	d0,d1
 	bcs	.Ltable_stride\@
 .Ltable_unit\@:
-	table_counted \operation,2,1,0,word,\mono
+	table_counted \operation,2,1,0,\kind,\mono
 	bra	.Ltable_pointer_end\@
  .else
 	/* Wider frames walk a pointer that advances by whole frames. */
@@ -658,26 +693,45 @@ _BuildMixTable:
 	rts
 	.endm
 
-
+	.set	TABLE_WORD_STORES,0
 	table_entry _AddLofiByteStereoTable, add
 	table_entry _WriteLofiByteStereoTable, move
 	table_entry _AddLofiBytesStereoTable, add, 2, 1
 	table_entry _WriteLofiBytesStereoTable, move, 2, 1
 
- .if CPU < 68020
+/* 16-bit sources take one muls.w per sample at gains that fit a WORD. */
+	table_entry _AddLofiWordStereoMul, add, 2, 0, mul
+	table_entry _WriteLofiWordStereoMul, move, 2, 0, mul
+	table_entry _AddLofiWordsStereoMul, add, 4, 1, mul
+	table_entry _WriteLofiWordsStereoMul, move, 4, 1, mul
+
+ .if CPU >= 68020
+/* From the 68020, other gains take one muls.l per sample, by the scale. */
+	table_entry _AddLofiWordStereoMulL, add, 2, 0, mull
+	table_entry _WriteLofiWordStereoMulL, move, 2, 0, mull
+	table_entry _AddLofiWordsStereoMulL, add, 4, 1, mull
+	table_entry _WriteLofiWordsStereoMulL, move, 4, 1, mull
+
+/* Additions for the 68040 and 68060. Writes store the same way on every
+   CPU and keep the entries above. */
+	.set	TABLE_WORD_STORES,1
+	table_entry _AddLofiByteStereoTable040, add
+	table_entry _AddLofiBytesStereoTable040, add, 2, 1
+	table_entry _AddLofiWordStereoMul040, add, 2, 0, mul
+	table_entry _AddLofiWordsStereoMul040, add, 4, 1, mul
+	table_entry _AddLofiWordStereoMulL040, add, 2, 0, mull
+	table_entry _AddLofiWordsStereoMulL040, add, 4, 1, mull
+	.set	TABLE_WORD_STORES,0
+ .else
 /* Mono output: one word per frame. */
 	table_entry _AddLofiByteMonoTable, add, 1, 0, word, 1
 	table_entry _WriteLofiByteMonoTable, move, 1, 0, word, 1
 	table_entry _AddLofiBytesMonoTable, add, 2, 1, word, 1
 	table_entry _WriteLofiBytesMonoTable, move, 2, 1, word, 1
 
-/* 16-bit sources take one muls.w per sample at gains that fit a WORD, and
-   at gains from 0x8000 to 0x17fff on each audible side, such as full
-   volume and the centred position ahi.device plays at by default. */
-	table_entry _AddLofiWordStereoMul, add, 2, 0, mul
-	table_entry _WriteLofiWordStereoMul, move, 2, 0, mul
-	table_entry _AddLofiWordsStereoMul, add, 4, 1, mul
-	table_entry _WriteLofiWordsStereoMul, move, 4, 1, mul
+/* The 68000 and 68010 also take gains from 0x8000 to 0x17fff on each
+   audible side, such as full volume and the centred position ahi.device
+   plays at by default. */
 	table_entry _AddLofiWordMonoMul, add, 2, 0, mul, 1
 	table_entry _WriteLofiWordMonoMul, move, 2, 0, mul, 1
 	table_entry _AddLofiWordsMonoMul, add, 4, 1, mul, 1

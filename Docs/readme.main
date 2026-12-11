@@ -68,8 +68,8 @@ DESCRIPTION
      HiFi modes use linear interpolation and 32-bit output.
 
      8-bit samples use lookup tables for LoFi stereo mixing without
-     reducing volume precision. On the 68000 and 68010, LoFi mono
-     modes do as well. The optional cache uses about 1 KiB per
+     reducing volume precision, and 16-bit samples one multiplication
+     per sample. On the 68000 and 68010, LoFi mono modes do as well. The optional cache uses about 1 KiB per
      channel. If memory is short, mixing continues without it.
      
      * Support for non-realtime mixing

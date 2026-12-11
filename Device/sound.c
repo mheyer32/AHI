@@ -155,6 +155,10 @@ _AHI_SetVol ( UWORD                    channel,
 
   AHIsub_Disable(&audioctrl->ac);
 
+  /* Mix() repeats a looping sound without copying its fields while
+     this count stays the same. */
+  ++cd->cd_Changes;
+
   cd->cd_NextVolumeLeft  = ((volume >> 1) * ((0x10000 - abs(pan)) >> 1)) >> (16 - 2);
   cd->cd_NextVolumeRight = ((volume >> 1) * (pan >> 1)) >> (16 - 2);
 
@@ -321,6 +325,8 @@ _AHI_SetFreq ( UWORD                    channel,
   
   AHIsub_Disable(&audioctrl->ac);
 
+  ++cd->cd_Changes;
+
   cd->cd_NextAdd = (Fixed64) add << 16;
 
   if(flags & AHISF_IMM)
@@ -460,6 +466,8 @@ _AHI_SetSound ( UWORD                    channel,
   sd = &audioctrl->ahiac_SoundDatas[sound];
 
   AHIsub_Disable(&audioctrl->ac);
+
+  ++cd->cd_Changes;
 
   if(sound == AHI_NOSOUND)
   {

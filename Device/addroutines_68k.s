@@ -800,8 +800,6 @@ _AddByteStereo:
 	postlude
 	rts
 
-	.include "mixertables_68k.i"
-
 _AddLofiByteStereo:
 	prelude
 	asr.l	#8,d1
@@ -3701,5 +3699,8 @@ _AddLofiWordsStereoB:
 
 	postlude
 	rts
+
+	/* Last, so the add routines' short branches stay in range. */
+	.include "mixertables_68k.i"
 
 	.end

@@ -7,6 +7,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+/* 16-bit sources to stereo output have helpers on every 68k build. */
+#if defined(AHI_MIX_WORD_MULS) || defined(AHI_MIX_LONG_MULS)
+#define MIX_WORD_HELPERS 1
+#endif
+
 #if defined(__mc68020__) || defined(__mc68030__) || \
     defined(__mc68040__) || defined(__mc68060__)
 # define NATIVE_ASSEMBLY 1  /* addroutines_68k.s supplies the add routines */
@@ -307,8 +312,8 @@ static int allocation_tests(void)
         printf("FAIL allocation fallback %u\n", failure);
         return 1;
       }
-#ifdef AHI_MIX_WORD_MULS
-      /* A 16-bit source mixes alike with muls.w and, without the pool,
+#ifdef MIX_WORD_HELPERS
+      /* A 16-bit source mixes alike with its helper and, without the pool,
          with the configured routine. */
       {
         static WORD wide[16] = {300,-300,32767,-32768,9,-9,5,-5};
@@ -431,6 +436,56 @@ static int sample_count_tests(void)
       return 1;
     }
     ++checks;
+  }
+  return 0;
+}
+
+/* The count at an end of sound equals CalcSamples() for any step, length,
+   offset and direction, whichever sound was counted before. */
+static int next_sample_tests(void)
+{
+  static const Fixed64 adds[] = {
+    0, 1, 0x5ce10000LL, 0x80000000LL, 0xe8ba0000LL, 0x100000000LL,
+    0x123456789LL, 0x300000000LL
+  };
+  static const Fixed64 lasts[] = {
+    -1, 0, 1, 0x5ce0ffffLL, 0x7fffffffLL, 0x3fffffffffLL, 0x400000000LL
+  };
+  struct AHIChannelData cd;
+  unsigned a, l, o, backward, round;
+
+  memset(&cd, 0, sizeof cd);
+  for(round = 0; round < 2; ++round)
+  for(a = 0; a < sizeof adds / sizeof adds[0]; ++a)
+  for(l = 0; l < sizeof lasts / sizeof lasts[0]; ++l)
+  for(backward = 0; backward < 2; ++backward)
+  {
+    Fixed64 add = adds[a], last = lasts[l];
+    Fixed64 remainder = add > 0 && last >= 0 ? last % add : 0;
+    Fixed64 offsets[] = {
+      0, 1, remainder, remainder + 1, add - 1, add, -1, last
+    };
+
+    for(o = 0; o < sizeof offsets / sizeof offsets[0]; ++o)
+    {
+      /* The second round reaches each case with another sound cached. */
+      Fixed64 offset = offsets[round ? sizeof offsets / sizeof offsets[0] - 1 - o
+                                     : o];
+      LONG expected;
+
+      cd.cd_Add = add;
+      cd.cd_LastOffset = last;
+      cd.cd_Offset = offset;
+      cd.cd_Type = backward ? AHIST_M8S | AHIST_BW : AHIST_M8S;
+      expected = CalcSamples(add, cd.cd_Type, last, offset);
+      if(NextSamples(&cd) != expected)
+      {
+        printf("FAIL next sample count add%u last%u offset%u reverse%u\n",
+               a, l, o, backward);
+        return 1;
+      }
+      ++checks;
+    }
   }
   return 0;
 }
@@ -1248,7 +1303,7 @@ format_case( ADDFUNC *routine, APTR src, int mode, LONG gl, LONG gr,
               && (words ? gr != 0 : (WORD) (gr >> 8) != 0);
   /* Only the forward routines have table entries. */
   int capable = routine == (ADDFUNC *)AddLofiBytesStereo
-#ifdef AHI_MIX_WORD_MULS
+#ifdef MIX_WORD_HELPERS
              || routine == (ADDFUNC *)AddLofiWordStereo
              || routine == (ADDFUNC *)AddLofiWordsStereo
 #endif
@@ -1312,7 +1367,7 @@ format_case( ADDFUNC *routine, APTR src, int mode, LONG gl, LONG gr,
     return printf("FAIL format %s output\n", name);
   if(words)
   {
-#ifdef AHI_MIX_WORD_MULS
+#ifdef MIX_WORD_HELPERS
     if(cd.cd_TableWords != (tables && capable))
       return printf("FAIL format %s word path\n", name);
 #endif
@@ -1379,7 +1434,7 @@ format_large( ADDFUNC *routine, int bytes, LONG gl, LONG gr, Fixed64 add,
     return printf("FAIL format %s large\n", name);
   }
   if(
-#ifdef AHI_MIX_WORD_MULS
+#ifdef MIX_WORD_HELPERS
      cd.cd_TableWords ? 0 :
 #endif
      cd.cd_LeftTable == NULL || cd.cd_LeftTable->gain != (WORD) (gl >> 8) ||
@@ -1405,6 +1460,10 @@ step_overlap_tests(void)
   static ADDFUNC *const routines[] = {
     AddLofiBytesStereo, AddLofiWordStereo, AddLofiWordsStereo,
     AddLofiByteMono, AddLofiBytesMono, AddLofiWordMono, AddLofiWordsMono
+  };
+#elif defined(MIX_WORD_HELPERS)
+  static ADDFUNC *const routines[] = {
+    AddLofiBytesStereo, AddLofiWordStereo, AddLofiWordsStereo
   };
 #else
   static ADDFUNC *const routines[] = { AddLofiBytesStereo };
@@ -1520,13 +1579,15 @@ format_tests(void)
         sources[0] = pair_source;
         sources[1] = pair_source + 1;     /* byte pairs may start anywhere */
         break;
-#ifdef AHI_MIX_MONO_TABLES
+#ifdef MIX_WORD_HELPERS
       case 1:
         routines[0] = AddLofiWordStereo;
         routines[1] = AddLofiWordsStereo;
         sources[0] = word_source;
         sources[1] = words_source;
         break;
+#endif
+#ifdef AHI_MIX_MONO_TABLES
       case 2:
         routines[0] = AddLofiByteMono;
         routines[1] = AddLofiBytesMono;
@@ -1541,7 +1602,7 @@ format_tests(void)
         break;
 #endif
       default:
-        continue;                         /* the 68020 assembly keeps muls */
+        continue;               /* mono output keeps the 68020 assembly */
     }
     gains = words ? word_gains : byte_gains;
     for(g = 0; g < (words ? sizeof word_gains : sizeof byte_gains)
@@ -1595,8 +1656,32 @@ format_tests(void)
   return 0;
 }
 
+/* A sound hook that changes the channel, as AHI_SetSound() would: the next
+   end of sound copies the channel's fields again. */
+static void __attribute__((used))
+StreamChange(struct Hook *hook, APTR audioctrl, UWORD *channel)
+{
+  (void) audioctrl;
+  ++((struct AHIChannelData *)hook->h_Data)[*channel].cd_Changes;
+}
+
+extern void StreamHookEntry(void);
+__asm__(".text\n"
+        ".globl _StreamHookEntry\n"
+        "_StreamHookEntry:\n"
+        "movem.l d0-d7/a0-a6,-(sp)\n"
+        "move.l a1,-(sp)\n"
+        "move.l a2,-(sp)\n"
+        "move.l a0,-(sp)\n"
+        "jsr _StreamChange\n"
+        "lea 12(sp),sp\n"
+        "movem.l (sp)+,d0-d7/a0-a6\n"
+        "rts\n");
+
 /* Consecutive Mix() calls of four looping voices, as a player drives them,
-   with and without tables: every buffer must match, mono and stereo. */
+   without tables, with them, and with them and a hook that changes each
+   channel at every end of sound: every buffer must match, mono and
+   stereo. The first two repeat the sound without copying its fields. */
 static int stream_tests(void)
 {
   static const ULONG rates[4] = { 8000, 11025, 16000, 20000 };
@@ -1604,21 +1689,25 @@ static int stream_tests(void)
     { 0x800, 0 }, { 0x600, 0x200 }, { 0x200, 0x600 }, { 0, 0x800 }
   };
   static BYTE wave[256];
-  static UWORD out[2][2 * 882 + 8];
+  static UWORD out[3][2 * 882 + 8];
   unsigned type, pass, channel, call, i;
 
   for(i = 0; i < sizeof wave; ++i) wave[i] = (BYTE)(i * 37 ^ (i >> 3));
   for(type = 0; type < 2; ++type)
   {
-    struct AHIPrivAudioCtrl ac[2];
-    struct AHIChannelData cd[2][4];
+    struct AHIPrivAudioCtrl ac[3];
+    struct AHIChannelData cd[3][4];
+    struct Hook hook;
     struct AHIMixTable tables[8];
     ADDFUNC *routine = type ? AddLofiByteStereo : AddLofiByteMono;
 
     memset(ac, 0, sizeof ac);
     memset(cd, 0, sizeof cd);
     memset(tables, 0, sizeof tables);
-    for(pass = 0; pass < 2; ++pass)
+    memset(&hook, 0, sizeof hook);
+    hook.h_Entry = (HOOKFUNC)StreamHookEntry;
+    hook.h_Data = cd[2];
+    for(pass = 0; pass < 3; ++pass)
     {
       struct AHIPrivAudioCtrl *a = &ac[pass];
       a->ac.ahiac_Channels = 4;
@@ -1628,6 +1717,7 @@ static int stream_tests(void)
       a->ahiac_SetMasterVolume = 0x10000;
       a->ahiac_MixTables = pass ? tables : NULL;
       a->ahiac_WetList = &cd[pass][0];
+      a->ac.ahiac_SoundFunc = pass == 2 ? &hook : NULL;
       for(channel = 0; channel < 4; ++channel)
       {
         struct AHIChannelData *c = &cd[pass][channel];
@@ -1640,7 +1730,12 @@ static int stream_tests(void)
         c->cd_AddRoutine = c->cd_NextAddRoutine = (APTR)routine;
         c->cd_Add = c->cd_NextAdd = ((Fixed64)rates[channel] << 32) / 22050;
         c->cd_LastOffset = c->cd_NextLastOffset = ((Fixed64)256 << 32) - 1;
-        c->cd_Samples = CalcSamples(c->cd_Add, AHIST_M8S, c->cd_LastOffset, 0);
+        /* Each voice repeats from its own first frame, as an offset
+           passed to AHI_SetSound() makes it. */
+        c->cd_Offset = c->cd_NextOffset = (Fixed64)(channel * 3) << 32;
+        c->cd_FirstOffsetI = channel * 3;
+        c->cd_Samples = CalcSamples(c->cd_Add, AHIST_M8S, c->cd_LastOffset,
+                                    c->cd_Offset);
         c->cd_ScaleLeft = c->cd_NextScaleLeft = type
           ? scales[channel][0] : scales[channel][0] + scales[channel][1];
         c->cd_ScaleRight = c->cd_NextScaleRight = type ? scales[channel][1] : 0;
@@ -1649,16 +1744,32 @@ static int stream_tests(void)
     for(call = 0; call < 6; ++call)
     {
       memset(out, 0xa5, sizeof out);
-      for(pass = 0; pass < 2; ++pass)
+      for(pass = 0; pass < 3; ++pass)
         Mix(NULL, &ac[pass], out[pass]);
-      if(memcmp(out[0], out[1], sizeof out[0]))
+      for(pass = 1; pass < 3; ++pass)
       {
-        for(i = 0; i < 2 * 882 && out[0][i] == out[1][i]; ++i);
-        printf("FAIL stream type%u call%u word%u %04x %04x\n",
-               type, call, i, out[0][i], out[1][i]);
-        return 1;
+        if(memcmp(out[0], out[pass], sizeof out[0]))
+        {
+          for(i = 0; i < 2 * 882 && out[0][i] == out[pass][i]; ++i);
+          printf("FAIL stream type%u call%u pass%u word%u %04x %04x\n",
+                 type, call, pass, i, out[0][i], out[pass][i]);
+          return 1;
+        }
+        ++checks;
       }
-      ++checks;
+      for(channel = 0; channel < 4; ++channel)
+      {
+        struct AHIChannelData *c = &cd[1][channel], *f = &cd[2][channel];
+        if(c->cd_Offset != f->cd_Offset || c->cd_Samples != f->cd_Samples ||
+           c->cd_DelayedSamples != f->cd_DelayedSamples ||
+           c->cd_FirstOffsetI != f->cd_FirstOffsetI)
+        {
+          printf("FAIL stream type%u call%u channel%u state\n",
+                 type, call, channel);
+          return 1;
+        }
+        ++checks;
+      }
     }
   }
   return 0;
@@ -1669,6 +1780,7 @@ int main(void)
   setvbuf(stdout, NULL, _IONBF, 0);
   if(segment_tests() || master_tests() || silence_tests() ||
      allocation_tests() || large_count_tests() || sample_count_tests() ||
+     next_sample_tests() ||
      alias_tests() || mix_tests() || table_build_tests() || shared_cache_tests() ||
      alignment_tests() || initialization_tests() || backend_tests() ||
      format_tests() || step_overlap_tests() || stream_tests())
