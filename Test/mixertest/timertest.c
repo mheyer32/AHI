@@ -12,13 +12,12 @@ extern void CheckTimerRegisters(APTR entry, APTR ac, ULONG *registers);
 
 static unsigned checks;
 
-static int call_timer(struct AHIPrivAudioCtrl *ac, int post, UWORD result)
+static int call_timer(struct AHIPrivAudioCtrl *ac, APTR entry, int post, UWORD result)
 {
   ULONG registers[17];
   unsigned i;
   registers[0] = registers[16] = 0xabadcafe;
-  CheckTimerRegisters(post ? (APTR)PostTimerPreserveAllRegs :
-                             (APTR)PreTimerPreserveAllRegs, ac, registers + 1);
+  CheckTimerRegisters(entry, ac, registers + 1);
   if(registers[0] != 0xabadcafe || registers[16] != 0xabadcafe ||
      (!post && registers[1] != result))
   {
@@ -49,7 +48,8 @@ static int pre(struct AHIPrivAudioCtrl *ac, ULONG entry, ULONG exit,
   ac->ahiac_MaxCPU = maximum;
   FixtureTick = tick;
   FixtureClockCalls = 0;
-  if(call_timer(ac, 0, result) || FixtureClockCalls != 1 ||
+  if(call_timer(ac, (APTR)PreTimerPreserveAllRegs, 0, result) ||
+     FixtureClockCalls != 1 ||
      ac->ahiac_Timer.EntryTime.ev_lo != tick || ac->ahiac_UsedCPU != used)
   {
     printf("FAIL timer accounting entry%lu exit%lu tick%lu used%u expected%u\n",
@@ -76,12 +76,12 @@ int main(void)
   if(pre(&ac, 1000, 1200, 2000, 128, 51, 0)) return 20;
   FixtureTick = 2600;
   FixtureClockCalls = 0;
-  if(call_timer(&ac, 1, 0) || FixtureClockCalls != 1 ||
+  if(call_timer(&ac, (APTR)PostTimerPreserveAllRegs, 1, 0) || FixtureClockCalls != 1 ||
      ac.ahiac_Timer.ExitTime.ev_lo != 2600) return 20;
   if(pre(&ac, ac.ahiac_Timer.EntryTime.ev_lo,
          ac.ahiac_Timer.ExitTime.ev_lo, 3000, 128, 153, 1)) return 20;
   FixtureTick = 3050;
-  if(call_timer(&ac, 1, 0)) return 20;
+  if(call_timer(&ac, (APTR)PostTimerPreserveAllRegs, 1, 0)) return 20;
   if(pre(&ac, ac.ahiac_Timer.EntryTime.ev_lo,
          ac.ahiac_Timer.ExitTime.ev_lo, 4000, 128, 12, 0)) return 20;
 
@@ -91,9 +91,18 @@ int main(void)
      pre(&ac, 1, 0x01000000, 2, 0xff00, 0xff00, 0) ||
      pre(&ac, 1, 0x01000000, 2, 0xfeff, 0xff00, 1)) return 20;
 
+  /* Disabled-limit entries must preserve the ABI without reading the clock. */
+  FixtureClockCalls = 0;
+  if(call_timer(&ac, (APTR)NoTimer, 0, 0) ||
+     call_timer(&ac, (APTR)(NoTimer + 1), 1, 0) || FixtureClockCalls ||
+     ac.ahiac_Timer.EntryTime.ev_lo != 2 ||
+     ac.ahiac_Timer.ExitTime.ev_lo != 0x01000000 ||
+     ac.ahiac_UsedCPU != 0xff00) return 20;
+
   TimerBase = NULL;
   FixtureClockCalls = 0;
-  if(call_timer(&ac, 0, 0) || call_timer(&ac, 1, 0) || FixtureClockCalls ||
+  if(call_timer(&ac, (APTR)PreTimerPreserveAllRegs, 0, 0) ||
+     call_timer(&ac, (APTR)PostTimerPreserveAllRegs, 1, 0) || FixtureClockCalls ||
      ac.ahiac_Timer.EntryTime.ev_lo != 2 ||
      ac.ahiac_Timer.ExitTime.ev_lo != 0x01000000 ||
      ac.ahiac_UsedCPU != 0xff00) return 20;

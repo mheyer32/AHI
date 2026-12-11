@@ -627,4 +627,9 @@ const struct
   0x4E75
 };
 
+#if defined(__GNUC__) && defined(__mc68000__) && !defined(__AROS__)
+/* Native PreTimer returns FALSE; PostTimer enters at the shared RTS. */
+const UWORD NoTimer[2] __attribute__ ((aligned (4))) = { 0x7000, 0x4E75 };
+#endif
+
 #endif /* defined( __AROS__ ) / defined( __AMIGAOS4__ ) */

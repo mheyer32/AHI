@@ -642,6 +642,17 @@ _AHI_AllocAudioA( struct TagItem* tags,
     
     audioctrl->ac.ahiac_PostTimerFunc->h_Entry    = (HOOKFUNC) HookEntry;
     audioctrl->ac.ahiac_PostTimerFunc->h_SubEntry = (HOOKFUNC) PostTimerFunc;
+
+#if defined(__GNUC__) && defined(__mc68000__) && !defined(__AROS__)
+    /* A disabled CPU limit needs neither clock reads nor usage accounting. */
+    if( audioctrl->ahiac_MaxCPU == 0x100 )
+    {
+      audioctrl->ac.ahiac_PreTimer = (BOOL (*)(void)) NoTimer;
+      audioctrl->ac.ahiac_PostTimer = (void (*)(void)) (NoTimer + 1);
+      audioctrl->ac.ahiac_PreTimerFunc->h_Entry = (HOOKFUNC) NoTimer;
+      audioctrl->ac.ahiac_PostTimerFunc->h_Entry = (HOOKFUNC) (NoTimer + 1);
+    }
+#endif
     
     if( !InitMixroutine( audioctrl ) ) goto error;
   }
