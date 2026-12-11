@@ -217,6 +217,9 @@ struct AHIChannelData
 #ifdef AHI_MIX_LONG_TABLES
   struct AHIMixLongTable *cd_LeftLongTable;
   struct AHIMixLongTable *cd_RightLongTable;
+  /* 16-bit helpers for gains that fit a WORD: Add, Write, and both again
+     for gains from 0x8000. */
+  const APTR *cd_TableMul;
 #endif
 };
 

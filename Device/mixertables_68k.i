@@ -189,6 +189,48 @@ _BuildMixTable:
 	swap	\destination
 	.endm
 
+	/* One 16-bit sample at byte \offset of the frame, times the WORD that
+	   \table addresses, as (gain * sample) >> 16. kind mul holds the gain
+	   itself; mulhigh holds gain - 0x10000 for gains from 0x8000, whose
+	   product needs the sample added to its upper word. For the 68000 and
+	   68010, whose loops address wider frames through a3. */
+	.macro	table_mul_product kind, table, destination, offset, size, integer
+ .ifc \kind,mulhigh
+	table_mul_load d7,\offset,\integer
+	move.w	d7,\destination
+ .else
+	table_mul_load \destination,\offset,\integer
+ .endif
+	muls.w	(\table),\destination
+	swap	\destination
+ .ifc \kind,mulhigh
+	add.w	d7,\destination
+ .endif
+	.endm
+
+	.macro	table_mul_load destination, offset, integer
+ .if \integer != 0
+  .if \offset == 0
+	move.w	(a0),\destination
+  .else
+	move.w	\offset(a0),\destination
+  .endif
+ .elseif \offset == 0
+	move.w	(a3),\destination
+ .else
+	move.w	\offset(a3),\destination
+ .endif
+	.endm
+
+	/* A 16-bit sample at byte \hi (high) and \lo (low) of the frame. */
+	.macro	table_wide_product kind, table, destination, hi, lo, size, integer
+ .ifc \kind,long
+	table_word_product \table,\destination,\hi,\lo,\size,\integer
+ .else
+	table_mul_product \kind,\table,\destination,\hi,\size,\integer
+ .endif
+	.endm
+
 	/* The frame's left sample, bytes 0 (and 1), for \table. \reload skips
 	   the load when d7 still holds the sample; \zero first clears the
 	   destination's upper word for a Write that leaves a side empty. */
@@ -203,7 +245,7 @@ _BuildMixTable:
   .endif
 	table_word \table,\destination
  .else
-	table_word_product \table,\destination,0,1,\size,\integer
+	table_wide_product \kind,\table,\destination,0,1,\size,\integer
  .endif
 	.endm
 
@@ -217,10 +259,10 @@ _BuildMixTable:
    .endif
 	table_word \table,\destination
   .else
-	table_word_product \table,\destination,0,1,\size,\integer
+	table_wide_product \kind,\table,\destination,0,1,\size,\integer
   .endif
  .elseif \size == 4
-	table_word_product \table,\destination,2,3,\size,\integer
+	table_wide_product \kind,\table,\destination,2,3,\size,\integer
  .else
 	table_load 1,\size,\integer
 	table_index
@@ -380,7 +422,7 @@ _BuildMixTable:
    .if \channels == 1
 	swap	d1
    .endif
-   .ifc \kind,long
+   .ifnc \kind,word
     .if \channels == 1
 	clr.w	d1
     .else
@@ -689,4 +731,26 @@ _BuildMixLongTable:
 	table_entry _WriteLofiWordMonoTable, move, 2, 0, long, 1
 	table_entry _AddLofiWordsMonoTable, add, 4, 1, long, 1
 	table_entry _WriteLofiWordsMonoTable, move, 4, 1, long, 1
+
+/* 16-bit sources at gains that fit a WORD: one muls.w per sample costs
+   less than the two LONG lookups and needs no table. */
+	table_entry _AddLofiWordStereoMul, add, 2, 0, mul
+	table_entry _WriteLofiWordStereoMul, move, 2, 0, mul
+	table_entry _AddLofiWordsStereoMul, add, 4, 1, mul
+	table_entry _WriteLofiWordsStereoMul, move, 4, 1, mul
+	table_entry _AddLofiWordMonoMul, add, 2, 0, mul, 1
+	table_entry _WriteLofiWordMonoMul, move, 2, 0, mul, 1
+	table_entry _AddLofiWordsMonoMul, add, 4, 1, mul, 1
+	table_entry _WriteLofiWordsMonoMul, move, 4, 1, mul, 1
+
+/* Gains from 0x8000 to 0x17fff on both sides, such as full volume and the
+   centred position ahi.device plays at by default. */
+	table_entry _AddLofiWordStereoMulHigh, add, 2, 0, mulhigh
+	table_entry _WriteLofiWordStereoMulHigh, move, 2, 0, mulhigh
+	table_entry _AddLofiWordsStereoMulHigh, add, 4, 1, mulhigh
+	table_entry _WriteLofiWordsStereoMulHigh, move, 4, 1, mulhigh
+	table_entry _AddLofiWordMonoMulHigh, add, 2, 0, mulhigh, 1
+	table_entry _WriteLofiWordMonoMulHigh, move, 2, 0, mulhigh, 1
+	table_entry _AddLofiWordsMonoMulHigh, add, 4, 1, mulhigh, 1
+	table_entry _WriteLofiWordsMonoMulHigh, move, 4, 1, mulhigh, 1
  .endif

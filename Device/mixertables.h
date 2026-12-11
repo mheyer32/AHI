@@ -136,6 +136,60 @@ LONG AddLofiWordsMonoTable( LONG samples, const LONG *left, const LONG *right,
 LONG WriteLofiWordsMonoTable( LONG samples, const LONG *left, const LONG *right,
                               const WORD *src, void **destination,
                               Fixed64 add, Fixed64 *offset, LONG channels );
+
+/* The same frames at gains that fit a WORD; left and right address the
+   gains, and no table is needed. */
+LONG AddLofiWordStereoMul( LONG samples, const WORD *left, const WORD *right,
+                           const WORD *src, void **destination,
+                           Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiWordStereoMul( LONG samples, const WORD *left, const WORD *right,
+                             const WORD *src, void **destination,
+                             Fixed64 add, Fixed64 *offset, LONG channels );
+LONG AddLofiWordsStereoMul( LONG samples, const WORD *left, const WORD *right,
+                            const WORD *src, void **destination,
+                            Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiWordsStereoMul( LONG samples, const WORD *left, const WORD *right,
+                              const WORD *src, void **destination,
+                              Fixed64 add, Fixed64 *offset, LONG channels );
+LONG AddLofiWordMonoMul( LONG samples, const WORD *left, const WORD *right,
+                         const WORD *src, void **destination,
+                         Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiWordMonoMul( LONG samples, const WORD *left, const WORD *right,
+                           const WORD *src, void **destination,
+                           Fixed64 add, Fixed64 *offset, LONG channels );
+LONG AddLofiWordsMonoMul( LONG samples, const WORD *left, const WORD *right,
+                          const WORD *src, void **destination,
+                          Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiWordsMonoMul( LONG samples, const WORD *left, const WORD *right,
+                            const WORD *src, void **destination,
+                            Fixed64 add, Fixed64 *offset, LONG channels );
+
+/* The same at gains from 0x8000 to 0x17fff, which left and right address
+   less 0x10000. */
+LONG AddLofiWordStereoMulHigh( LONG samples, const WORD *left, const WORD *right,
+                               const WORD *src, void **destination,
+                               Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiWordStereoMulHigh( LONG samples, const WORD *left, const WORD *right,
+                                 const WORD *src, void **destination,
+                                 Fixed64 add, Fixed64 *offset, LONG channels );
+LONG AddLofiWordsStereoMulHigh( LONG samples, const WORD *left, const WORD *right,
+                                const WORD *src, void **destination,
+                                Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiWordsStereoMulHigh( LONG samples, const WORD *left, const WORD *right,
+                                  const WORD *src, void **destination,
+                                  Fixed64 add, Fixed64 *offset, LONG channels );
+LONG AddLofiWordMonoMulHigh( LONG samples, const WORD *left, const WORD *right,
+                             const WORD *src, void **destination,
+                             Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiWordMonoMulHigh( LONG samples, const WORD *left, const WORD *right,
+                               const WORD *src, void **destination,
+                               Fixed64 add, Fixed64 *offset, LONG channels );
+LONG AddLofiWordsMonoMulHigh( LONG samples, const WORD *left, const WORD *right,
+                              const WORD *src, void **destination,
+                              Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiWordsMonoMulHigh( LONG samples, const WORD *left, const WORD *right,
+                                const WORD *src, void **destination,
+                                Fixed64 add, Fixed64 *offset, LONG channels );
 #endif
 
 #endif

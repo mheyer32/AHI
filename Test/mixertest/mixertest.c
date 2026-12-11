@@ -1197,8 +1197,9 @@ static int backend_tests(void)
   return assembly_defect_tests();
 }
 
-/* 8-bit stereo sources use the WORD gain tables on every 68k CPU. 16-bit
-   sources use LONG scale tables only where the backend has no LONG multiply.
+/* 8-bit stereo sources use the WORD gain tables on every 68k CPU. Where the
+   backend has no LONG multiply, 16-bit sources use muls.w for gains that
+   fit a WORD and LONG scale tables for the others.
    Each case compares with the configured backend and checks the state the
    table path must leave behind, so no case passes with that path disabled. */
 #ifdef AHI_MIX_LONG_TABLES
@@ -1219,6 +1220,21 @@ static int single_routine( ADDFUNC *r )
 {
   return r == (ADDFUNC *)AddLofiByteMono || r == (ADDFUNC *)AddLofiWordMono;
 }
+
+#ifdef AHI_MIX_LONG_TABLES
+/* Whether a 16-bit table case builds LONG tables. muls.w takes gains from
+   -0x8000 to 0x7fff on both sides, or from 0x8000 to 0x17fff on each
+   audible one. */
+static int long_tables( ADDFUNC *r, LONG gl, LONG gr )
+{
+  LONG right = single_routine(r) ? 0 : gr;
+  int low = gl >= -0x8000 && gl <= 0x7fff && right >= -0x8000 && right <= 0x7fff;
+  int high = ( gl == 0 || ( gl >= 0x8000 && gl <= 0x17fff ) )
+             && ( right == 0 || ( right >= 0x8000 && right <= 0x17fff ) );
+
+  return !low && !high;
+}
+#endif
 
 static int wide_routine( ADDFUNC *r )
 {
@@ -1318,17 +1334,20 @@ format_case( ADDFUNC *routine, APTR src, int mode, LONG gl, LONG gr,
   if(words)
   {
 #ifdef AHI_MIX_LONG_TABLES
-    /* Entry 127 holds the product with -1 and entry 383 that with 255;
-       an unused table keeps its canary. Every entry is checked once per
-       gain pair and step, which keeps the 68000 run short. */
-    if( ( left ? ( used ? ( long_cache[0].scale != gl ||
+    /* Gains muls.w takes leave both tables alone. Entry 127 holds the
+       product with -1 and entry 383 that with 255; an unused table keeps
+       its canary. Every entry is checked once per gain pair and step,
+       which keeps the 68000 run short. */
+    int built = used && long_tables( routine, gl, gr );
+
+    if( ( left ? ( built ? ( long_cache[0].scale != gl ||
                             long_cache[0].samples[127]
                               != (LONG) (0UL - (ULONG) gl) ||
                             long_cache[0].samples[383]
                               != (LONG) (255UL * (ULONG) gl) )
                           : long_cache[0].samples[127] != 0x12345678 )
                : long_cache[0].samples[127] != 0x12345678 ) ||
-        ( right ? ( used ? ( long_cache[1].scale != gr ||
+        ( right ? ( built ? ( long_cache[1].scale != gr ||
                              long_cache[1].samples[127]
                                != (LONG) (0UL - (ULONG) gr) ||
                              long_cache[1].samples[383]
@@ -1337,9 +1356,9 @@ format_case( ADDFUNC *routine, APTR src, int mode, LONG gl, LONG gr,
                 : long_cache[1].samples[127] != 0x12345678 ) )
       return printf("FAIL format %s long table state\n", name);
     for(i = 0; count == 17 && mode == 0 && i < 384; ++i)
-      if( ( left && used && long_cache[0].samples[i]
+      if( ( left && built && long_cache[0].samples[i]
                        != (LONG) ((ULONG) (i - 128) * (ULONG) gl) ) ||
-          ( right && used && long_cache[1].samples[i]
+          ( right && built && long_cache[1].samples[i]
                         != (LONG) ((ULONG) (i - 128) * (ULONG) gr) ) )
         return printf("FAIL format %s long table entry\n", name);
 #endif
@@ -1417,8 +1436,11 @@ format_large( ADDFUNC *routine, int bytes, LONG gl, LONG gr, Fixed64 add,
      || routine == (ADDFUNC *)AddLofiWordsStereo
      || routine == (ADDFUNC *)AddLofiWordMono
      || routine == (ADDFUNC *)AddLofiWordsMono
-       ? long_cache[0].scale != gl
-         || long_cache[1].scale != (single_routine(routine) ? 0 : gr) :
+       /* Gains muls.w takes build no table. */
+       ? ( !long_tables( routine, gl, gr )
+           ? long_cache[0].scale != 0 || long_cache[1].scale != 0
+           : long_cache[0].scale != gl
+             || long_cache[1].scale != (single_routine(routine) ? 0 : gr) ) :
 #endif
      cd.cd_LeftTable == NULL || cd.cd_LeftTable->gain != (WORD) (gl >> 8) ||
      ( single_routine(routine)
@@ -1518,7 +1540,12 @@ format_tests(void)
   static const LONG word_gains[][2] = {
     {0, 0}, {0, 0x12345}, {0x12345, 0}, {0x12345, -0x56789},
     {0x10001, 0x100ff}, {0x7fffffff, (LONG)0x80000000UL},
-    {0x10000, 0x1ffff}, {1, -1}
+    {0x10000, 0x1ffff}, {1, -1},
+    /* Gains muls.w takes, at both ends of each range, with a silent left
+       side, and pairs that straddle the ranges. */
+    {0x5c29, 0x3d70}, {0x7fff, -0x8000}, {-0x8000, 0}, {0x8000, 0x7fff},
+    {0x8000, 0x8000}, {0x10000, 0x17fff}, {0x17fff, 0}, {0x9999, 0x6666},
+    {0x18000, 0x8000}, {0, 0x5c29}, {0, 0x8000}
   };
   static const Fixed64 adds[] = {
     0, 0x40000000LL, 0xb9f00000LL, 0x180000000LL, 0x100000000LL,
@@ -1582,7 +1609,8 @@ format_tests(void)
         continue;                         /* the 68020 assembly keeps muls */
     }
     gains = words ? word_gains : byte_gains;
-    for(g = 0; g < 8; ++g)
+    for(g = 0; g < (words ? sizeof word_gains : sizeof byte_gains)
+                   / sizeof *byte_gains; ++g)
     for(r = 0; r < 7; ++r)
     for(n = 0; n < 6; ++n)
     for(s = 0; s < 2; ++s)
@@ -1611,7 +1639,13 @@ format_tests(void)
     /* Both routines, a quarter step and a whole step. */
     for(r = 0; r < 2; ++r)
       if(format_large(routines[r], words && r ? 4 : 2, 0x12345, 0x6789a,
-                      r ? 0x100000000LL : 0x40000000LL, "large"))
+                      r ? 0x100000000LL : 0x40000000LL, "large") ||
+         ( words && ( format_large(routines[r], r ? 4 : 2, 0x5c29, -0x3d70,
+                                   r ? 0x100000000LL : 0x40000000LL,
+                                   "large word gains")
+                      || format_large(routines[r], r ? 4 : 2, 0x8000, 0x10000,
+                                      r ? 0x100000000LL : 0x40000000LL,
+                                      "large high word gains") ) ))
         return 1;
   }
   /* A reversed source never reaches a table. */

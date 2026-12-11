@@ -762,6 +762,32 @@ SelectAddRoutine ( Fixed     VolumeLeft,
 
 
 #if defined(__mc68000__)
+#ifdef AHI_MIX_LONG_TABLES
+/* The muls.w helpers of each 16-bit routine, in the cd_TableMul order. */
+static const APTR WordStereoMul[4] = {
+  (APTR) AddLofiWordStereoMul, (APTR) WriteLofiWordStereoMul,
+  (APTR) AddLofiWordStereoMulHigh, (APTR) WriteLofiWordStereoMulHigh
+};
+static const APTR WordsStereoMul[4] = {
+  (APTR) AddLofiWordsStereoMul, (APTR) WriteLofiWordsStereoMul,
+  (APTR) AddLofiWordsStereoMulHigh, (APTR) WriteLofiWordsStereoMulHigh
+};
+#ifdef AHI_MIX_MONO_TABLES
+static const APTR WordMonoMul[4] = {
+  (APTR) AddLofiWordMonoMul, (APTR) WriteLofiWordMonoMul,
+  (APTR) AddLofiWordMonoMulHigh, (APTR) WriteLofiWordMonoMulHigh
+};
+static const APTR WordsMonoMul[4] = {
+  (APTR) AddLofiWordsMonoMul, (APTR) WriteLofiWordsMonoMul,
+  (APTR) AddLofiWordsMonoMulHigh, (APTR) WriteLofiWordsMonoMulHigh
+};
+#endif
+
+/* Gains the muls.w helpers take: a WORD, or 0x8000 to 0x17fff (or 0). */
+#define WORD_GAIN( g ) ( (ULONG) (g) + 0x8000UL < 0x10000UL )
+#define HIGH_GAIN( g ) ( (g) == 0 || (ULONG) (g) - 0x8000UL < 0x10000UL )
+#endif
+
 /* Find the table path of the channel's routine: LoFi routines whose
    forward segments mix through tables, when their tables were allocated.
    Other routines get a frame size of zero and keep the routine. This runs
@@ -815,12 +841,14 @@ TableClass( struct AHIPrivAudioCtrl *audioctrl, struct AHIChannelData *cd )
       cd->cd_TableFrame = 2;
       cd->cd_TableAdd = (APTR) AddLofiWordStereoTable;
       cd->cd_TableWrite = (APTR) WriteLofiWordStereoTable;
+      cd->cd_TableMul = WordStereoMul;
     }
     else if( routine == (APTR) AddLofiWordsStereo )
     {
       cd->cd_TableFrame = 4;
       cd->cd_TableAdd = (APTR) AddLofiWordsStereoTable;
       cd->cd_TableWrite = (APTR) WriteLofiWordsStereoTable;
+      cd->cd_TableMul = WordsStereoMul;
     }
 #ifdef AHI_MIX_MONO_TABLES
     else if( routine == (APTR) AddLofiWordMono )
@@ -829,12 +857,14 @@ TableClass( struct AHIPrivAudioCtrl *audioctrl, struct AHIChannelData *cd )
       cd->cd_TableSingle = TRUE;
       cd->cd_TableAdd = (APTR) AddLofiWordMonoTable;
       cd->cd_TableWrite = (APTR) WriteLofiWordMonoTable;
+      cd->cd_TableMul = WordMonoMul;
     }
     else if( routine == (APTR) AddLofiWordsMono )
     {
       cd->cd_TableFrame = 4;
       cd->cd_TableAdd = (APTR) AddLofiWordsMonoTable;
       cd->cd_TableWrite = (APTR) WriteLofiWordsMonoTable;
+      cd->cd_TableMul = WordsMonoMul;
     }
 #endif
     else
@@ -924,6 +954,25 @@ AddChannelSamples( struct AHIPrivAudioCtrl *audioctrl,
 #ifdef AHI_MIX_LONG_TABLES
           struct AHIMixLongTable *left_table = cd->cd_LeftLongTable;
           struct AHIMixLongTable *right_table = cd->cd_RightLongTable;
+
+          /* One muls.w per sample costs less than two LONG lookups. Gains
+             from 0x8000 are multiplied less 0x10000, and the helpers add
+             the sample back; a silent side takes either form. */
+          ULONG mul = WORD_GAIN( left ) && WORD_GAIN( right )
+                      ? 0 : ( HIGH_GAIN( left ) && HIGH_GAIN( right ) ? 2 : 4 );
+
+          if( mul != 4 )
+          {
+            WORD gains[2];
+
+            gains[0] = (WORD) ( (ULONG) left - ( mul ? 0x10000UL : 0 ) );
+            gains[1] = (WORD) ( (ULONG) right - ( mul ? 0x10000UL : 0 ) );
+            return ((LONG (*)( LONG, const WORD *, const WORD *, const WORD *,
+                               void **, Fixed64, Fixed64 *, LONG ))
+                    cd->cd_TableMul[mul + ( initialize ? 1 : 0 )])(
+                samples, &gains[0], &gains[1],
+                cd->cd_DataStart, dst, cd->cd_Add, &cd->cd_Offset, channels );
+          }
 
           if( left_table->scale != left )
           {
