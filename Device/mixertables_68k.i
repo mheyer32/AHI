@@ -424,8 +424,27 @@ _BuildMixTable:
 .Ltable_preload\@:
 	.endm
 
+	/* From the 68020, the 16-bit loads of a two-sided frame advance the
+	   source as they read it: the cached loop then needs no separate
+	   advance when the phase carries, and a0 stays one frame ahead while
+	   the products are held. */
+	.macro	table_postinc_check channels, kind
+	.set	TABLE_POSTINC,0
+ .if CPU >= 68020
+  .if \channels == 3
+   .ifc \kind,mul
+	.set	TABLE_POSTINC,1
+   .endif
+   .ifc \kind,mull
+	.set	TABLE_POSTINC,1
+   .endif
+  .endif
+ .endif
+	.endm
+
 	.macro	table_cached_load channels, operation, size=1, pair=0, kind=word, mono=0
 	table_preload_check \kind,\mono
+	table_postinc_check \channels,\kind
  .if TABLE_PRELOAD
 	table_preload_load \channels,\size,\pair
  .elseif \channels == 3
@@ -441,8 +460,18 @@ _BuildMixTable:
   .endif
   .endif
   .if TABLE_INTERLEAVE
+   .if TABLE_POSTINC
+    .if \pair
+	move.w	(a0)+,d1
+	move.w	(a0)+,d2
+    .else
+	move.w	(a0),d2
+	move.w	(a0)+,d1
+    .endif
+   .else
 	table_mul_load d1,0,1,\size
 	table_mul_load d2,2*\pair,1,\size
+   .endif
    .ifc \kind,mull
 	ext.l	d1
 	ext.l	d2
@@ -536,10 +565,19 @@ _BuildMixTable:
 	add.w	d6,d4
 	.endm
 
+	/* The source advance when the phase carries; postincrement loads
+	   have made it already. */
+	.macro	table_cached_advance size
+ .if TABLE_POSTINC == 0
+	addq.l	#\size,a0
+ .endif
+	.endm
+
 /* Four output frames per counter branch, retaining products between source
    advances. Carry handlers load only when another output frame needs data. */
 	.macro	table_cached channels, operation, size=1, pair=0, kind=word, mono=0
 	table_preload_check \kind,\mono
+	table_postinc_check \channels,\kind
  .if TABLE_PRELOAD
 	/* d5: the source frames after the first that the call reads. The
 	   remainder of the count waits in a3. */
@@ -571,17 +609,17 @@ _BuildMixTable:
 1:
 	table_cached_store \channels,\operation,\mono
 	table_branch bcc,2f,\kind,\pair
-	addq.l	#\size,a0
+	table_cached_advance \size
 	table_cached_load \channels,\operation,\size,\pair,\kind,\mono
 2:
 	table_cached_store \channels,\operation,\mono
 	table_branch bcc,3f,\kind,\pair
-	addq.l	#\size,a0
+	table_cached_advance \size
 	table_cached_load \channels,\operation,\size,\pair,\kind,\mono
 3:
 	table_cached_store \channels,\operation,\mono
 	table_branch bcc,4f,\kind,\pair
-	addq.l	#\size,a0
+	table_cached_advance \size
 	table_cached_load \channels,\operation,\size,\pair,\kind,\mono
 4:
 	table_cached_store \channels,\operation,\mono
@@ -594,11 +632,17 @@ _BuildMixTable:
 	table_branch beq,24f,\kind,\pair
 	subq.l	#1,d0
 	bra.b	22f
+ .elseif TABLE_POSTINC
+	/* No carry: the products still hold, and a0 is a frame ahead. */
+	move.l	d5,d0
+	table_branch beq,25f,\kind,\pair
+	subq.l	#1,d0
+	bra.b	22f
  .else
 	bra.b	20f
  .endif
 14:
-	addq.l	#\size,a0
+	table_cached_advance \size
 	dbra	d0,10b
 20:
  .if TABLE_PRELOAD
@@ -614,9 +658,13 @@ _BuildMixTable:
 	table_cached_store \channels,\operation,\mono
 	bcs.b	23f
 	dbra	d0,22b
+ .if TABLE_POSTINC
+25:
+	subq.l	#\size,a0
+ .endif
 	bra.b	24f
 23:
-	addq.l	#\size,a0
+	table_cached_advance \size
 	dbra	d0,21b
 24:
 	.endm

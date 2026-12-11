@@ -1395,15 +1395,37 @@ Mix( struct Hook*             unused_Hook,
             }
             table = TablePrepare( audioctrl, cd, samples, &dstptr, FALSE,
                                   initialize, &call );
-            if( table )
-              processed = TableInvoke( cd, &call, samples, &dstptr );
+            if( table && samples < samplesleft
+                && cd->cd_LoopChanges == cd->cd_Changes + 1
+                && audioctrl->ac.ahiac_SoundFunc == NULL
+                && cd->cd_AntiClickCount == 0
+                && TableLoopSetup( cd, samplesleft, &dstptr, &loop ) )
+            {
+              /* The sound repeats unchanged through the rest of the
+                 buffer: the helper passes its ends of sound itself. */
+              call.loop = &loop;
+              processed = TableInvoke( cd, &call, samplesleft, &dstptr );
+              call.loop = NULL;
+              cd->cd_Samples = loop.rest;
+              if( !cd->cd_FreqDelayed && !cd->cd_SoundDelayed )
+                cd->cd_DelayedSamples = loop.round;
+              if( loop.wraps != 0 )
+                cd->cd_FirstOffsetI = cd->cd_NextOffset >> 32;
+            }
             else
+            {
+              if( table )
+                processed = TableInvoke( cd, &call, samples, &dstptr );
+              else
 #endif
-              processed = RoutineSamples( audioctrl, cd, samples, &dstptr,
-                                          FALSE );
+                processed = RoutineSamples( audioctrl, cd, samples, &dstptr,
+                                            FALSE );
+              cd->cd_Samples -= processed;
+#if defined(__mc68000__)
+            }
+#endif
             if( initialize )
               unwritten = dstptr;
-            cd->cd_Samples -= processed;
             samplesleft    -= processed;
           }
 
