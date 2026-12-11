@@ -117,8 +117,8 @@ SPECIAL REQUIREMENTS
 AVAILABILITY
 
      Aminet:
-     http://aminet.net/mus/misc/ahiusr-AHIVERSION-m68k.lha
-     http://aminet.net/dev/misc/ahidev-AHIVERSION-m68k.lha
+     http://aminet.net/driver/audio/ahiusr-AHIVERSION-m68k.lha
+     http://aminet.net/driver/audio/ahidev-AHIVERSION-m68k.lha
 
      Source code:
      https://github.com/mheyer32/AHI

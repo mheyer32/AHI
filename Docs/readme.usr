@@ -1,7 +1,7 @@
 Short:        AHI retargetable audio, user archive
 Author:       Martin Blom and contributors
 Uploader:     UPLOADER
-Type:         mus/misc
+Type:         driver/audio
 Version:      AHIVERSION
 Replaces: driver/audio/ahiusr_4.18.lha driver/audio/m68k-amigaos-ahiusr.lha
 Architecture: AHIARCH >= 3.0.0
