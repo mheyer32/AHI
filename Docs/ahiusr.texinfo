@@ -14,6 +14,9 @@
 
 @c Set ahiver and docver to current release version
 @include ahiusr.ver
+@c The .ver rule takes docver from an RCS $Id line, which git leaves
+@c empty, so the document version is the release version.
+@set docver @value{ahiver}
 
 
 @c Part 2: Summary Description and Copyright
@@ -263,12 +266,13 @@ For @sc{Ahi} release @value{ahiver}. Document version @value{docver}.
 
 Copyright @copyright{} 1994-2005 Martin Blom
 
-The latest release of @sc{Ahi} can always be found at
-@url{http://www.lysator.liu.se/~lcs/ahi.html}. 
+Releases of @sc{Ahi} for AmigaOS 3 are on Aminet.  The source code is
+at @url{https://github.com/mheyer32/AHI}.
 
 @menu
 * Overview::                    Brief introduction
 * Distribution::                What you are allowed to do and not
+* Installation::                Installing, upgrading and removing @sc{Ahi}
 
 * System description::          The components of @sc{Ahi}
 
@@ -349,7 +353,7 @@ ever get.
 @c **** Distribution *****************************************************
 @c ***********************************************************************
 
-@node  Distribution, System description, Overview, Top
+@node  Distribution, Installation, Overview, Top
 @comment  node-name,  next,  previous,  up
 @chapter Distribution
 
@@ -375,10 +379,401 @@ registered copy or sample of your work.  Should you want to distribute the
 consider, right?
 
 @c ***********************************************************************
+@c **** Installation *****************************************************
+@c ***********************************************************************
+
+@node Installation, System description, Distribution, Top
+@comment  node-name,  next,  previous,  up
+@chapter Installation
+
+@cindex Installation
+@cindex Install AHI
+
+The user archive @file{ahiusr-@value{ahiver}-m68k.lha} unpacks into a
+drawer called @file{AHI}.  To install @sc{Ahi}, double-click the
+@file{Install AHI} icon in this drawer.  You can also copy the files
+yourself (@pxref{Manual installation}).
+
+@menu
+* Requirements::                What @sc{Ahi} needs
+* Archive contents::            The files in the user archive
+* CPU builds::                  The 68000 and 68020 builds
+* Using the installer::         What @file{Install AHI} installs, and where
+* Upgrading::                   Installing over @sc{Ahi} 4, 5 or 6
+* Manual installation::         Installing without the Installer
+* Uninstalling::                Removing @sc{Ahi}
+@end menu
+
+
+@node Requirements, Archive contents, Installation, Installation
+@comment  node-name,  next,  previous,  up
+@section Requirements
+
+@cindex Requirements
+@cindex System requirements
+
+@itemize @bullet
+@item
+AmigaOS 3.0 or later.
+
+@item
+A 68000, 68010, 68020, 68030, 68040 or 68060 processor.  The archive
+has one build for the 68000 and 68010, and one for the 68020 and later
+processors (@pxref{CPU builds}).
+
+@item
+Installer 43.3 or later, to run @file{Install AHI}.  OS 3.2 comes with
+Installer 44.  Installer 43.3 is on Aminet as
+@file{util/misc/Installer-43_3.lha}.
+
+@item
+For the preferences editor, MUI 3.8 or later, or the ReAction classes of
+OS 3.2 or OS 3.5/3.9, or ClassAct 2 (@pxref{AHI}).
+
+@item
+A driver for your sound hardware.  The archive has the driver for Paula,
+the Amiga's built-in sound chip.  Drivers for sound cards are not part
+of this archive (@pxref{System Files}).
+@end itemize
+
+
+@node Archive contents, CPU builds, Requirements, Installation
+@comment  node-name,  next,  previous,  up
+@section Archive contents
+
+@cindex Archive contents
+@cindex Files in the archive
+
+The @file{AHI} drawer holds:
+
+@table @file
+@item Install AHI
+The Installer script.
+
+@item AHI.guide
+This guide.
+
+@item ahiusr.readme
+The Aminet description of the archive, with the changes in this
+release.
+
+@item COPYING
+@itemx COPYING.LIB
+@itemx COPYING.DRIVERS
+The licences (@pxref{GPL}, @pxref{LGPL}).  @file{COPYING.DRIVERS}
+allows @sc{Ahi} drivers under any licence.
+
+@item ChangeLog
+The full list of changes.
+
+@item User
+The files to install, in drawers named after their destinations.
+@end table
+
+The @file{User} drawer holds:
+
+@table @file
+@item C/AddAudioModes
+Builds the audio mode database (@pxref{AddAudioModes}).
+
+@item Devs/ahi.device.000
+@sc{Ahi} for the 68000 and 68010.
+
+@item Devs/ahi.device.020
+@sc{Ahi} for the 68020, 68030, 68040 and 68060.
+
+@item Devs/AHI/paula.audio.000
+@itemx Devs/AHI/paula.audio.020
+The driver for Paula, in the same two builds.
+
+@item Devs/AHI/filesave.audio
+A driver that saves the sound to a file instead of playing it.
+
+@item Devs/AHI/void.audio
+A driver that discards the sound.
+
+@item Devs/AudioModes/PAULA
+@itemx Devs/AudioModes/FILESAVE
+@itemx Devs/AudioModes/VOID
+The audio modes of the three drivers (@pxref{The Mode Descriptors}).
+
+@item Devs/DOSDrivers/AUDIO
+@itemx Devs/DOSDrivers/AUDIO.info
+The mount entry for the @code{AUDIO:} device.
+
+@item L/AHI-Handler
+The handler behind @code{AUDIO:} (@pxref{AHI-Handler}).
+
+@item Prefs/AHI_MUI
+@itemx Prefs/AHI_ReAction
+@itemx Prefs/AHI.info
+The preferences editor with a MUI and with a ReAction user interface,
+and its icon (@pxref{AHI}).
+
+@item Catalogs/<language>/ahi.catalog
+@itemx Catalogs/<language>/ahiprefs.catalog
+Translations of the audio mode requester and of the preferences editor.
+
+@item Help/ahi.guide
+This guide.
+@end table
+
+The catalogs are for bosanski, català, dansk, deutsch, español,
+français, hrvatski, italiano, magyar, nederlands, norsk, polski,
+português, russian, srpski, suomi and svenska.  English is built into
+the programs.
+
+@file{filesave.audio}, @file{void.audio}, @file{AHI-Handler} and both
+preferences editors are built for the 68000 and run on every processor.
+
+
+@node CPU builds, Using the installer, Archive contents, Installation
+@comment  node-name,  next,  previous,  up
+@section CPU builds
+
+@cindex CPU builds
+@cindex 68000 CPU
+@cindex MC68000 CPU
+@cindex 68010 CPU
+@cindex LoFi modes
+@cindex HiFi modes, on a 68000
+
+@file{ahi.device} and @file{paula.audio} come in two builds.  Files
+whose names end in @file{.000} are for the 68000 and 68010.  Files whose
+names end in @file{.020} are for the 68020, 68030, 68040 and 68060.
+Install one build of each, without the suffix, as @file{DEVS:ahi.device}
+and @file{DEVS:AHI/paula.audio}.  @file{Install AHI} reads the processor
+type and picks the build.  At the @samp{Expert} user level you can
+choose the other build.
+
+The @file{.020} build of @file{ahi.device} does not start on a 68000 or
+68010.  It shows a recoverable alert instead, and programs cannot open
+the device.
+
+The @file{.000} build runs on every processor, but it does not have the
+assembler mixing routines of the @file{.020} build.  The @file{.020}
+build also has separate mixing code for the 68040 and 68060, which it
+selects when it runs on one of them.  Use the @file{.020} build on a
+68020 or later processor.
+
+To save memory, the @file{.000} build does not mix 32-bit samples or
+7.1 sound.  Programs cannot load 32-bit or 7.1 samples, and the
+@samp{HiFi 7.1} modes cannot be used.
+
+@cindex HiFi modes
+@cindex Default audio mode
+
+Audio modes whose names contain @samp{HiFi} mix with 32 bits and linear
+interpolation.  The other modes are LoFi modes with 16-bit output
+(@pxref{The Mode Descriptors}).  A 68000 cannot mix HiFi modes in real
+time.  When a program asks @sc{Ahi} for the best audio mode, the
+@file{.000} build prefers LoFi modes on a 68000 or 68010 and HiFi modes
+on later processors.  On a 68000 or 68010, also choose a LoFi mode for
+each unit in the preferences editor (@pxref{Mode settings}).  If the
+sound breaks up or the computer becomes slow, use fewer channels or a
+lower mixing frequency.
+
+
+@node Using the installer, Upgrading, CPU builds, Installation
+@comment  node-name,  next,  previous,  up
+@section Using the installer
+
+@cindex Installer script
+@cindex Install AHI, parts
+
+Double-click @file{Install AHI} and choose a user level.  At the
+@samp{Novice} level the script uses the defaults described below.  At
+the @samp{Average} and @samp{Expert} levels it also asks where to put
+the guide and which catalogs to install.  The script installs these
+parts:
+
+@table @asis
+@item System files
+@file{DEVS:ahi.device}, @file{C:AddAudioModes}, and the drivers you
+choose in @file{DEVS:AHI}.  The mode file of each driver goes to
+@file{DEVS:AudioModes}.  The Paula and Filesave drivers are selected by
+default.  The Void driver is offered but not selected.
+
+@item Preferences editor
+@file{SYS:Prefs/AHI}, and the icon @file{SYS:Prefs/AHI.info} if there
+is no icon yet.  If MUI is installed (an @file{MUI:} assign or
+@file{LIBS:muimaster.library}), the script suggests the MUI editor.
+Otherwise it suggests the ReAction editor if @file{window.class} is
+available.  You can choose the other editor.
+
+@item AUDIO: handler
+@file{L:AHI-Handler}, and the mount entry @file{DEVS:DOSDrivers/AUDIO}
+with its icon.  An existing @file{AUDIO} mount entry in
+@file{DEVS:DOSDrivers} or @file{SYS:Storage/DOSDrivers} is kept, with
+its icon.
+
+@item User guide
+This guide, as @file{HELP:ahi.guide}.  If there is no @file{HELP:}
+assign, the guide goes to @file{SYS:Help/ahi.guide}.  At the
+@samp{Average} and @samp{Expert} levels you can choose another drawer.
+
+@item Catalogs
+@file{LOCALE:Catalogs/<language>/ahi.catalog} and
+@file{ahiprefs.catalog}, for the languages you choose.  At the
+@samp{Novice} level the script installs the catalogs for the language
+in @file{ENV:Language}, if the archive has them.
+@end table
+
+At the end, the script runs @code{Avail FLUSH}, which removes unused
+libraries and devices from memory, and @code{AddAudioModes REFRESH},
+which adds the new audio modes to the mode database.  It then tells you
+whether you need to reboot.  A reboot is needed when an older
+@file{ahi.device} is still in memory.
+
+In pretend mode the script shows what it would do without copying
+anything.  The Installer log records what the script did.
+
+
+@node Upgrading, Manual installation, Using the installer, Installation
+@comment  node-name,  next,  previous,  up
+@section Upgrading
+
+@cindex Upgrading
+@cindex AHI 4, upgrading from
+
+@file{Install AHI} can install over @sc{Ahi} 4, 5 or 6.  Quit all
+programs that use @sc{Ahi} first.
+
+@itemize @bullet
+@item
+The script does not change your saved settings in
+@file{ENVARC:Sys/ahi.prefs}.  @file{ahi.device} 6 reads settings files
+saved by earlier versions.  Settings that an older file does not have
+get their default values.
+
+@item
+Before it replaces @file{ahi.device}, a driver, @file{AddAudioModes} or
+@file{AHI-Handler}, the script compares versions.  It does not replace
+a newer file with an older one from the archive.  At the @samp{Expert}
+level it asks, and you can replace the newer file anyway.  A file with
+the same version is replaced, so that the installed build matches your
+processor.
+
+@item
+Drivers and mode files for other sound hardware in @file{DEVS:AHI} and
+@file{DEVS:AudioModes} are left alone.  The script does not delete any
+files.
+
+@item
+@file{SYS:Prefs/AHI} is always replaced by the editor you choose, so you
+can run the script again to change from the MUI editor to the ReAction
+editor, or back.  The preferences editor of @sc{Ahi} 4 needed BGUI or
+MUI.  This release has no BGUI editor.
+
+@item
+An existing @file{SYS:Prefs/AHI.info} icon and an existing @code{AUDIO:}
+mount entry are kept.
+@end itemize
+
+If the script tells you that an older @file{ahi.device} is still in
+memory, reboot before you use @sc{Ahi} again.
+
+
+@node Manual installation, Uninstalling, Upgrading, Installation
+@comment  node-name,  next,  previous,  up
+@section Manual installation
+
+@cindex Manual installation
+@cindex Installing without Installer
+
+To install @sc{Ahi} without the Installer, copy the files from the
+@file{User} drawer to these places:
+
+@example
+User/C/AddAudioModes            C:AddAudioModes
+User/Devs/ahi.device.020        DEVS:ahi.device
+User/Devs/AHI/paula.audio.020   DEVS:AHI/paula.audio
+User/Devs/AHI/filesave.audio    DEVS:AHI/filesave.audio
+User/Devs/AHI/void.audio        DEVS:AHI/void.audio
+User/Devs/AudioModes/PAULA      DEVS:AudioModes/PAULA
+User/Devs/AudioModes/FILESAVE   DEVS:AudioModes/FILESAVE
+User/Devs/AudioModes/VOID       DEVS:AudioModes/VOID
+User/Devs/DOSDrivers/AUDIO      DEVS:DOSDrivers/AUDIO
+User/Devs/DOSDrivers/AUDIO.info DEVS:DOSDrivers/AUDIO.info
+User/L/AHI-Handler              L:AHI-Handler
+User/Prefs/AHI_MUI              SYS:Prefs/AHI
+User/Prefs/AHI.info             SYS:Prefs/AHI.info
+User/Help/ahi.guide             HELP:ahi.guide
+User/Catalogs/<language>/ahi.catalog
+                LOCALE:Catalogs/<language>/ahi.catalog
+User/Catalogs/<language>/ahiprefs.catalog
+                LOCALE:Catalogs/<language>/ahiprefs.catalog
+@end example
+
+@itemize @bullet
+@item
+On a 68000 or 68010, copy @file{ahi.device.000} and
+@file{paula.audio.000} instead of the @file{.020} files
+(@pxref{CPU builds}).
+
+@item
+For the ReAction editor, copy @file{AHI_ReAction} instead of
+@file{AHI_MUI} to @file{SYS:Prefs/AHI}.
+
+@item
+Copy only the drivers you need, and the mode file of each driver you
+copy.  Do not replace a newer driver with an older one from this
+archive.
+
+@item
+Keep your @file{ENVARC:Sys/ahi.prefs}, and keep your
+@file{SYS:Prefs/AHI.info} and @file{AUDIO} mount entry if you have
+changed them.
+@end itemize
+
+Then run @code{AddAudioModes REFRESH}, or reboot.  If an older
+@file{ahi.device} was in memory, reboot.  @code{AUDIO:} is mounted at
+the next boot.  To mount it now, type @kbd{Mount AUDIO:} in a Shell.
+
+
+@node Uninstalling,  , Manual installation, Installation
+@comment  node-name,  next,  previous,  up
+@section Uninstalling
+
+@cindex Uninstalling
+@cindex Removing AHI
+
+@file{Install AHI} cannot remove @sc{Ahi}.  To remove it, delete these
+files:
+
+@example
+C:AddAudioModes
+DEVS:ahi.device
+DEVS:AHI/paula.audio
+DEVS:AHI/filesave.audio
+DEVS:AHI/void.audio
+DEVS:AudioModes/PAULA
+DEVS:AudioModes/FILESAVE
+DEVS:AudioModes/VOID
+DEVS:DOSDrivers/AUDIO
+DEVS:DOSDrivers/AUDIO.info
+L:AHI-Handler
+SYS:Prefs/AHI
+SYS:Prefs/AHI.info
+HELP:ahi.guide
+LOCALE:Catalogs/<language>/ahi.catalog
+LOCALE:Catalogs/<language>/ahiprefs.catalog
+@end example
+
+The guide may be in @file{SYS:Help} instead of @file{HELP:}, and the
+@file{AUDIO} mount entry in @file{SYS:Storage/DOSDrivers}.  Drivers for
+other sound hardware in @file{DEVS:AHI} and their mode files in
+@file{DEVS:AudioModes} need @sc{Ahi}; delete them too.  Your settings are
+in @file{ENV:Sys/ahi.prefs} and @file{ENVARC:Sys/ahi.prefs}.  Delete
+these files only if you do not want to keep the settings.  Programs that
+use @sc{Ahi} cannot play sound after @file{ahi.device} is removed.
+Reboot when you are done.
+
+@c ***********************************************************************
 @c **** System description ***********************************************
 @c ***********************************************************************
 
-@node System description, The Author, Distribution, Top
+@node System description, The Author, Installation, Top
 @comment  node-name,  next,  previous,  up
 @chapter System description
 
@@ -502,10 +897,18 @@ the system is rebooted, the last saved specifications will be loaded.
 
 @end table
 
-Note that the preferences program requires either @code{bgui.library}
-version 41 @footnote{@dfn{BGUI} is Copyright © 1996-1997 Ian J.  Einman} or
-@dfn{MUI} version 3.8 @footnote{@dfn{MUI} is Copyright © 1992-1997 Stefan
-Stuntz}
+@cindex MUI
+@cindex ReAction
+@cindex ClassAct
+
+The preferences editor comes with two user interfaces.
+@file{AHI_MUI} needs @dfn{MUI} 3.8 or later @footnote{@dfn{MUI} is
+Copyright © 1992-1997 Stefan Stuntz}.  @file{AHI_ReAction} needs the
+ReAction classes of OS 3.2 or OS 3.5/3.9, or ClassAct 2.  Both have the
+same pages, menus and settings, and both use the same settings files,
+@file{ENV:Sys/ahi.prefs} and @file{ENVARC:Sys/ahi.prefs}.  The installer
+copies one of them as @file{SYS:Prefs/AHI} (@pxref{Using the
+installer}).
 
 @menu
 * Menus::                       
@@ -679,7 +1082,9 @@ On slow processors (like anything below a MC68040) echo can take so much
 CPU power that it becomes unusable, and can therefore be disabled.  As an
 alternative, echo can be done @samp{Fast}, which means that the parameters
 will be twisted in order to gain speed.  The result may not be what the
-composer or programmer wanted, but at least it's echo.
+composer or programmer wanted, but at least it's echo.  With
+@file{ahi.device} version 5 or later, this setting is disabled in the
+editor and has no effect.
 
 @cindex Surround sound, enable/disable
 
@@ -687,7 +1092,8 @@ composer or programmer wanted, but at least it's echo.
 In modes that use multiplication tables (the so-called ``fast'' modes) all
 surround sounds have to be mixing without using tables.  In order to make
 mixing as fast as possible, surround sounds can be forced to ordinary ones
-by disabling them.
+by disabling them.  With @file{ahi.device} version 5 or later, this
+setting is disabled in the editor and has no effect.
 
 @cindex Master volume, clipping
 @cindex Clipping, master volume
@@ -697,7 +1103,9 @@ Normally, the ``Master volume'' feature of AHI can make the output heavily
 distorted if set too high.  Turning ``clipping'' on can reduce the
 distortion, but will---in the current implementation---use 128 kB of extra
 memory.  Note that the so-called ``HiFi'' modes are not affected by this
-switch (@pxref{The Mode Descriptors}).
+switch (@pxref{The Mode Descriptors}).  @file{ahi.device} version 5 and
+later always clip; with these versions, this setting is disabled in the
+editor and has no effect.
 
 @cindex CPU usage limit
 
@@ -790,17 +1198,17 @@ AUDIO:PRIORITY/1/VOLUME/50
 The full template for reading is:
 
 @example
-B=BITS/K/N,@-C=CHANNELS/K/N,@-F=FREQUENCY/K/N,@-T=TYPE/K,@-L=LENGTH/K/N,@-
-S=SECONDS/K/N,@-BUF=BUFFER/K/N,@-UNIT/K/N
+B=BITS/K/N,C=CHANNELS/K/N,F=FREQUENCY/K/N,T=TYPE/K,L=LENGTH/K/N,
+S=SECONDS/K/N,BUF=BUFFER/K/N,UNIT/K/N
 @end example
 
 
 The full template for writing is:
 
 @example
-B=BITS/K/N,@-C=CHANNELS/K/N,@-F=FREQUENCY/K/N,@-T=TYPE/K,@-V=VOLUME/K/N,@-
-P=POSITION/K/N,@-PRI=PRIORITY/K/N,@-L=LENGTH/K/N,@-S=SECONDS/K/N,@-
-BUF=BUFFER/K/N,@-UNIT/K/N
+B=BITS/K/N,C=CHANNELS/K/N,F=FREQUENCY/K/N,T=TYPE/K,V=VOLUME/K/N,
+P=POSITION/K/N,PRI=PRIORITY/K/N,L=LENGTH/K/N,S=SECONDS/K/N,
+BUF=BUFFER/K/N,UNIT/K/N
 @end example
 
 @samp{BITS} can be one of 8, 16 or 32.  @samp{CHANNELS} can be either 1 for
@@ -896,8 +1304,13 @@ uncompressed @dfn{IFF-AIFC}, 16 bit stereo at 44.1 kHz.
 @cindex Wavetools
 
 @sc{Ahi} uses a set of hardware drivers for each sound card.  This means
-that it's easy to add support for new sound cards as they appear.  At the
-time of writing, the following sound cards are supported:
+that it's easy to add support for new sound cards as they appear.  This
+archive has three drivers: @file{paula.audio} for Paula, the built-in
+sound chip, @file{filesave.audio}, which saves the sound to a file, and
+@file{void.audio}, which discards it.  Drivers for the following sound
+hardware have been released separately, by their authors or with earlier
+@sc{Ahi} releases.  Not all of them are for AmigaOS 3 on a 68k
+processor.
 
 @itemize @bullet
 @item
@@ -961,7 +1374,9 @@ and are named as @file{<name>.audio}.  They are actually libraries, in
 spite of being located under the @file{DEVS:} assign, and will be flushed
 out from memory when not in use and the system needs more RAM.  Many of the
 drivers require additional files; see below.  These extra files are not
-delivered with @sc{Ahi}.
+delivered with @sc{Ahi}.  Of the drivers below, only
+@file{filesave.audio}, @file{paula.audio} and @file{void.audio} are in
+this archive.
 
 @table @code
 
@@ -969,9 +1384,7 @@ delivered with @sc{Ahi}.
 Requires @code{concierto.library}.
 
 @item delfina.audio
-Requires @code{delfina.library} version 4 or greater @footnote{The latest
-version of the Delfina software can be found at Petsoff Limited
-Partnership's WWW page:  @url{http://www.sci.fi/~petsoff}.}.
+Requires @code{delfina.library} version 4 or greater.
 
 
 @cindex AHIemu10kxRecordBufferSize variable
@@ -1003,20 +1416,23 @@ Copy ENV:AHIemu10kxRecordBufferSize ENVARC:
 @end example
 
 
+@cindex Filesave driver
+
+@item filesave.audio
+Saves the sound to a file instead of playing it.  The mode names the
+file format: 8SVX, AIFF, AIFC, Studio 16 or WAV.
+
 @item maestropro.audio
 Requires @code{maestix.library} version 40.10 or greater @footnote{
-@code{maestix.library} is available from AmiNet, for example @*
-@url{ftp://ftp.germany.aminet.org/pub/aminet/util/libs/Maestix.lha}.}.  For
+@code{maestix.library} is available from Aminet: @*
+@url{http://aminet.net/driver/audio/Maestix.lha}.}.  For
 more information about this driver as well as the most recent version of
 @code{maestix.library}, please visit the author's WWW page @footnote{
 Richard Körber's WWW page:  @url{http://www.is-koeln.de/einwohner/shred}.}.
 
 
 @item melody.audio
-Requires @code{melodympeg.device} version 1.40 or greater @footnote{
-@code{melodympeg.device} and the latest version of this driver can be found
-at the Kato Development Group's WWW page:
-@url{http://home.pages.de/~kato}.}.
+Requires @code{melodympeg.device} version 1.40 or greater.
 
 
 @cindex CyberSound
@@ -1028,10 +1444,12 @@ at the Kato Development Group's WWW page:
 On startup, the file
 @file{ENV:CyberSound/SoundDrivers/14Bit_Calibration} is read and used
 for the 14 bit DAC calibration. This file can be created by using
-Christian Buchner's CyberSound calibration tool, which is available
-from
-@url{http://www.lysator.liu.se/~lcs/files/ahi/extras/CyberSound.lha},
-among other places.
+Christian Buchner's CyberSound calibration tool.
+
+This archive has two builds of @file{paula.audio}: @file{paula.audio.000}
+for the 68000 and 68010, and @file{paula.audio.020} for the 68020 and
+later processors (@pxref{CPU builds}).  Install the one for your
+processor as @file{DEVS:AHI/paula.audio}.
 
 The 14 bit modes cannot be used for recording, but the 8 bit modes
 supports both generic parallel port samplers as well as both the Aura
@@ -1154,8 +1572,8 @@ multitasking disabled.
 
 @item toccata.audio
 Requires @code{toccata.library} version 12 or greater @footnote{
-@code{toccata.library} is available from AmiNet, for example @*
-@url{ftp://ftp.germany.aminet.org/pub/aminet/util/libs/toclib12.lha}.}.
+@code{toccata.library} is available from Aminet: @*
+@url{http://aminet.net/util/libs/toclib12.lha}.}.
 This driver also reads the environment variables @file{AHItoccataNoTask}
 and @file{AHItoccataIrqSize}.  If @file{AHItoccataNoTask} is set to
 @samp{1}, all mixing will be done in a @dfn{Software Interrupt} which means
@@ -1196,6 +1614,12 @@ than the default.
 Please note that this driver is used for both the DraCo Motion and the
 Toccata.
 
+@cindex Void driver
+
+@item void.audio
+An example driver that discards the sound it is given.  It cannot
+record.  Its only mode is @samp{VOID:HiFi 32 bit mono}.
+
 @item wavetools.audio
 Requires @code{dad_audio.device}.
 
@@ -1217,7 +1641,9 @@ the internal mode database.
 
 @cindex Audio modes, overview
 
-The following modes are available for most drivers:
+Modes whose names contain @samp{HiFi} are HiFi modes.  All other modes
+are LoFi modes, which mix to 16-bit output.  The following modes are
+available for most drivers:
 
 @table @samp
 
@@ -1253,24 +1679,15 @@ CPU cycles than the ``stereo'' mode.
 @item  Fast mono
 @itemx Fast stereo
 @itemx Fast stereo++
-``Fast'' modes take some shortcuts in order to reduce the CPU usage.  For 8
-bit samples, multiplication tables will be used, which speeds up mixing by
-magnitudes and still gives the same quality with the exception of volume
-levels---instead of 256 levels only 32 are available.  The disadvantage of
-multiplication tables is that they require a fair amount of free RAM.  For
-16 bit samples, the shortcuts are a bit more crude:  the volume of each
-sound will be rounded to a power of 2 before it's played.  This means that
-a 16 bit sound will only be played at volume levels of 100%, 50%, 25%,
-12.5% etc.  If surround sounds are played, the normal (not ``fast'') mixing
-routines will be used.  You can use the preferences program
-(@pxref{Advanced settings}) to disable surround sounds for ``fast'' modes.
-
-``Fast'' modes are useful if you wish to use as little CPU power as
-possible, but don't mind spending some memory to reach that goal.  They are
-also very useful when playing 16 bit audio streams---from a sample or MPEG
-player, for example---since that usually doesn't involve volume scaling
-and frequency recalculation. However, if used for playing streams, make
-sure the mixing frequency is the same as the stream frequency!
+Mode files written for @sc{Ahi} 4, including @file{PAULA}, also
+describe ``Fast'' modes.  In @sc{Ahi} 4 these modes mixed 8 bit samples
+with multiplication tables, with 32 instead of 256 volume levels, and
+rounded the volume of 16 bit samples to a power of 2.
+@file{ahi.device} 6 skips the ``Fast'' modes, so they are not listed in
+audio mode requesters or in the preferences editor.  Its LoFi stereo
+modes, and with the 68000 build also its LoFi mono modes, mix 8 bit
+samples through lookup tables and 16 bit samples with one multiplication
+per sample, without reducing the volume precision.
 
 
 @cindex HiFi Mono (audio mode)
@@ -1291,11 +1708,15 @@ volume with clipping automatically (@pxref{Advanced settings}).
 @dfn{modules}, for example---and want the best possible quality @sc{Ahi}
 has to offer.
 
+A 68000 cannot mix ``HiFi'' modes in real time.  On a 68000 or 68010,
+use the LoFi modes (@pxref{CPU builds}).
+
 
 @cindex HiFi 7.1 (audio mode)
 
 @item  HiFi 7.1
-``HiFi 7.1'' modes can be used by movie players or audio editors.
+``HiFi 7.1'' modes can be used by movie players or audio editors.  The
+68000 build of @file{ahi.device} cannot use them.
 
 @end table
 
