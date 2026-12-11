@@ -1,78 +1,30 @@
-Short:    	Retargetable audio, User's Archive
-Author:   	Martin Blom <martin@blom.org>
-Uploader: 	Martin Blom <martin@blom.org>
-Type:     	hard/drivr
-Version:	AHIVERSION
-Architecture:	AHIARCH
+Short:        AHI retargetable audio, user archive
+Author:       Martin Blom and contributors
+Uploader:     UPLOADER
+Type:         mus/misc
+Version:      AHIVERSION
+Replaces: driver/audio/ahiusr_4.18.lha driver/audio/m68k-amigaos-ahiusr.lha
+Architecture: AHIARCH >= 3.0.0
+Requires:     AmigaOS 3.0, 68000 or better, MUI 3.8 or ReAction for prefs
 
-This archive contains the AHI device, preferences program, selected
-drivers and documentation in AmigaGuide® format. A matching hardware
-driver and audio mode file are also needed for playback.
+AHI is the retargetable audio system for AmigaOS. Programs play and
+record sound through ahi.device, which uses one driver for each kind of
+sound hardware.
 
-Missing files
-¯¯¯¯¯¯¯¯¯¯¯¯¯
-At present, not all binaries can be build for all architectures:
-
-    * DEVS:MIDI/emu10kx, the CAMD driver for EMU10kx-based sound cards
-    is currently only available in the m68k-amigaos build.
-
-    * L:AHI-Handler is a "resident" or "pure" binary that implements
-    an AmigaOS-style filesystem. As such, it is currently not included
-    in the ppc-amigaos, i686be-amithlon and i386-aros builds.
-
-For architectures that also provides m68k emulation, simply grab these
-missing files from the m68k-amigaos archive instead.
+This archive is for AmigaOS 3.0 to 3.2 on the 68000 to 68060. It
+contains ahi.device, the Paula, file save and void drivers, the AUDIO:
+handler, AddAudioModes, the preferences editor with a MUI and a ReAction
+user interface, catalogs, and the user guide in AmigaGuide® format.
+ahi.device and paula.audio come in a 68000/68010 build and a
+68020-68060 build.
 
 Installation
 ¯¯¯¯¯¯¯¯¯¯¯¯
-There is no installer script for this release. Do not copy the whole
-archive over SYS: or run an installer from an older AHI release.
+Double-click "Install AHI" in the AHI drawer. The script needs
+Installer 43.3 or later (OS 3.2 has Installer 44). It picks the build
+for your processor, suggests the MUI or the ReAction editor depending on
+what your system has, and can install over AHI 4, 5 or 6: saved
+settings, newer drivers and the drivers of other sound cards are kept.
 
-Before upgrading, quit audio programs and back up the files you will
-replace, including DEVS:ahi.device, SYS:Prefs/AHI, DEVS:AHI and
-DEVS:AudioModes. Also back up ENV:Sys/ahi.prefs and
-ENVARC:Sys/ahi.prefs if present. Keep the backup outside these drawers.
-Do not delete or replace saved preferences as part of the file copy.
-
-Copy only the files needed for your system to the destinations below.
-Use the ahi.device build appropriate for your CPU; install a selected
-CPU-specific variant as DEVS:ahi.device, not under its archive suffix.
-
-User/C/AddAudioModes                    C:AddAudioModes
-User/Catalogs/<lang>/ahi.catalog        LOCALE:Catalogs/<lang>/ahi.catalog
-User/Catalogs/<lang>/ahiprefs.catalog   LOCALE:Catalogs/<lang>/ahiprefs.catalog
-User/Devs/ahi.device                    DEVS:ahi.device
-User/Devs/AHI/<driver>.audio            DEVS:AHI/<driver>.audio
-User/Devs/AudioModes/<DRIVER>           DEVS:AudioModes/<DRIVER>
-User/Devs/DOSDrivers/AUDIO              DEVS:DosDrivers/AUDIO or
-                                        SYS:Storage/DosDrivers/AUDIO
-User/Devs/DOSDrivers/AUDIO.info         DEVS:DosDrivers/AUDIO.info or
-                                        SYS:Storage/DosDrivers/AUDIO.info
-User/Devs/DOSDrivers/AUDIO.MWB.info     DEVS:DosDrivers/AUDIO.info or
-                                        SYS:Storage/DosDrivers/AUDIO.info
-User/Devs/MIDI/emu10kx                  DEVS:MIDI/emu10kx
-User/Docs/ahiusr.dvi                    [No default location]
-User/Docs/ahiusr.guide                  HELP:ahi.guide
-User/Docs/ahiusr.html                   [No default location]
-User/Docs/ahiusr.ps                     [No default location]
-User/L/AHI-Handler                      L:AHI-Handler
-User/Prefs/AHI                          SYS:Prefs/AHI
-User/Prefs/AHI.info                     SYS:Prefs/AHI.info
-User/Prefs/AHI.MWB.info                 SYS:Prefs/AHI.info
-
-Choose either the standard or MagicWB ("MWB") icon, not both. Rename the
-chosen icon to the destination name above, and ahiusr.guide to ahi.guide.
-Install only the hardware drivers you need and their matching mode files.
-Do not overwrite a newer driver or its modes with files from an older
-archive. Driver version numbers are independent of the AHI release.
-
-For Paula, install paula.audio as DEVS:AHI/paula.audio and the matching
-PAULA mode file as DEVS:AudioModes/PAULA only if you do not already
-have a newer working pair. Keep any existing calibration settings.
-Do not copy ahi.device or the preferences program from an older AHI
-archive over this release just to obtain a hardware driver.
-
-Reboot after replacing ahi.device or a driver so no old copy remains in
-memory. Open SYS:Prefs/AHI, check that the expected modes are listed,
-and test playback before saving changes. If an upgrade fails, restore
-the backed-up files and preferences, then reboot again.
+The chapter "Installation" in AHI.guide lists every file, explains the
+CPU builds, and describes manual installation and removal.

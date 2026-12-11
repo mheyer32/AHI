@@ -1,11 +1,22 @@
-Short:    	Retargetable audio, Developer's Archive
-Author:   	Martin Blom <martin@blom.org>
-Uploader: 	Martin Blom <martin@blom.org>
-Type:     	hard/drivr
-Version:	AHIVERSION
-Architecture:	AHIARCH
+Short:        AHI retargetable audio, developer files
+Author:       Martin Blom and contributors
+Uploader:     UPLOADER
+Type:         dev/misc
+Version:      AHIVERSION
+Replaces:     dev/misc/ahidev_4.18.lha driver/audio/m68k-amigaos-ahidev.lha
+Architecture: AHIARCH >= 3.0.0
+Requires:     mus/misc/ahiusr-AHIVERSION-m68k.lha
 
-This archive contains the developer documentation and
-example source code for AHI, both for programmer who wish
-to use AHI in their own applications and those who want
-to write hardware drivers.
+This archive contains the developer documentation and example source
+code for AHI, both for programmers who wish to use AHI in their own
+applications and for those who want to write hardware drivers.
+
+The Developer drawer holds the C, assembler and SFD include files, the
+autodocs for ahi.device and for drivers as AmigaGuide and plain text
+(ahi.guide, ahi_sub.guide), the AHI Developer's Guide (ahidev.guide),
+driver sources (among them Paula, Filesave and Void), example programs,
+and the catalog description and translation files.
+
+The 68000 build of ahi.device does not mix 32-bit samples or 7.1 sound:
+AHI_LoadSound() returns AHIE_BADSAMPLETYPE for such samples and
+AHI_AllocAudio() fails for 7.1 modes. See ahidev.guide.
