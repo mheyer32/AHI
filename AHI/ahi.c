@@ -57,6 +57,7 @@ struct state state = { 0, 0, 0, 0, 0, 0, 0, 0, 0,
 struct args  args =  {NULL, FALSE, FALSE, FALSE, NULL };
 
 BOOL SaveIcons;
+BOOL FromWorkbench;
 
 static char freqBuffer[16];
 static char chanBuffer[16];
@@ -79,6 +80,8 @@ int main(int argc, char **argv) {
   struct RDArgs *rdargs = NULL;
   int i;
   char pubscreen[32];
+
+  FromWorkbench = (argc == 0);
 
   if(argc) {
     rdargs=ReadArgs( TEMPLATE , (LONG *) &args, NULL);

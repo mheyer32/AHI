@@ -549,8 +549,7 @@ BOOL BuildGUI(char *screenname)
   MUIMasterBase = (void *)OpenLibrary("muimaster.library", MUI_VERSION);
   if(MUIMasterBase == NULL)
   {
-    Printf((char *) msgTextNoOpen, (ULONG) "muimaster.library", MUI_VERSION);
-    Printf("\n");
+    ErrorMessage(msgTextNeedMUI, msgTextNoOpen, "muimaster.library", MUI_VERSION);
     return FALSE;
   }
 
@@ -558,8 +557,7 @@ BOOL BuildGUI(char *screenname)
   IMUIMaster = (struct MUIMasterIFace *) GetInterface(MUIMasterBase, "main", 1, NULL);
   if(IMUIMaster == NULL)
   {
-    Printf((char *) msgTextNoOpen, (ULONG) "MUIMaster main interface", 1);
-    Printf("\n");
+    ErrorMessage(NULL, msgTextNoOpen, "MUIMaster main interface", 1);
     CloseLibrary((struct Library*) MUIMasterBase);
     return FALSE;
   }
@@ -769,6 +767,7 @@ BOOL BuildGUI(char *screenname)
     GUINewUnit();
     return TRUE;
   }
+  ErrorMessage(NULL, msgTextNoWindow);
   return FALSE;
 }
 
