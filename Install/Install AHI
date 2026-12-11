@@ -11,6 +11,14 @@
 
 (set @app-name "AHI")
 
+; Installer's last page says "AHI can be found in your <@default-dest>
+; drawer", and without a LOGFILE argument Installer 43.3 writes
+; install_log_file to that drawer (it ignores @log-file). SYS:Prefs holds
+; the part users open, SYS:Prefs/AHI; DEVS: would put the log among the
+; devices. @log-file is for Installers that honour it.
+(set @default-dest "SYS:Prefs")
+(set @log-file "SYS:Prefs/AHI-Install.log")
+
 (welcome "AHI is the retargetable audio system for AmigaOS. This script installs the AHI device, the Paula, Filesave and Void drivers, a preferences editor, the AUDIO: handler, the user guide and catalogs.")
 
 (if (NOT (exists "User/Devs/ahi.device.020"))
@@ -419,7 +427,6 @@
 ; --------------------------------------------------------------------
 ; Install
 
-(set @default-dest "DEVS:")
 (set #kept "")
 (complete 10)
 
