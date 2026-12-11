@@ -84,35 +84,198 @@ _BuildMixTable:
 	dbra	d2,.Lbuild_table_word_loop
 	rts
 
-	.macro	table_sample channels, operation, integer=0
+	/* Single-byte sources with WORD tables keep the original byte
+	   displacements; wider frames and LONG tables need word branches. */
+	.macro	table_branch condition, label, kind, pair
+ .if \pair == 0
+  .ifc \kind,word
+	\condition\().b	\label
+  .else
+	\condition\().w	\label
+  .endif
+ .else
+	\condition\().w	\label
+ .endif
+	.endm
+
+	/* The 68000 has no scaled index: wider frames selected by the index in
+	   d3 are addressed through a3, which the loops do not otherwise use. */
+	.macro	table_frame size, integer
+ .if \integer == 0
+  .if \size != 1
+   .if CPU < 68020
+	move.l	a0,a3
+    .if \size == 2
+	add.l	d3,a3
+	add.l	d3,a3
+    .else
+	add.l	d3,a3
+	add.l	d3,a3
+	add.l	d3,a3
+	add.l	d3,a3
+    .endif
+   .endif
+  .endif
+ .endif
+	.endm
+
+	/* Byte \offset of the current frame into d7. \integer selects the frame
+	   by the index in d3 (0), by the pointer in a0 (1), or reads it from the
+	   LONG read-ahead in d3 (2, single-byte frames). */
+	.macro	table_load offset, size, integer
  .if \integer == 2
 	rol.l	#8,d3
 	move.b	d3,d7
- .elseif \integer == 1
+ .elseif \integer != 0
+  .if \offset == 0
 	move.b	(a0),d7
- .else
+  .else
+	move.b	\offset(a0),d7
+  .endif
+ .elseif \size == 1
 	move.b	(a0,d3.l),d7
- .endif
-	table_index
- .if \channels == 3
-	table_word a2,d1
-	\operation\().w	d1,(a1)+
-	table_word a4,d1
-	\operation\().w	d1,(a1)+
+ .elseif CPU >= 68020
+  .if \size == 2
+   .if \offset == 0
+	move.b	(a0,d3.l*2),d7
+   .else
+	move.b	\offset(a0,d3.l*2),d7
+   .endif
+  .else
+   .if \offset == 0
+	move.b	(a0,d3.l*4),d7
+   .else
+	move.b	\offset(a0,d3.l*4),d7
+   .endif
+  .endif
+ .elseif \offset == 0
+	move.b	(a3),d7
  .else
-	table_word a2,d1
+	move.b	\offset(a3),d7
+ .endif
+	.endm
+
+	/* a0 advances by whole frames: add the frame index in d3. */
+	.macro	table_skip size
+ .if \size == 1
+	add.l	d3,a0
+ .else
+	move.l	d3,d2
+  .if \size == 4
+	add.l	d2,d2
+  .endif
+	add.l	d2,d2
+	add.l	d2,a0
+ .endif
+	.endm
+
+	/* One 16-bit sample as (scale * sample) >> 16. The table pointer
+	   addresses the product of 0: the signed high byte indexes back from
+	   it, the unsigned low byte forward, and the sample's product is
+	   (T[hi] << 8) + T[lo], of which the high word is taken. */
+	.macro	table_word_product table, destination, hi, lo, size, integer
+	table_load \hi,\size,\integer
+	ext.w	d7
+	add.w	d7,d7
+	add.w	d7,d7
+	move.l	(\table,d7.w),\destination
+	table_load \lo,\size,\integer
+	and.w	#255,d7
+	add.w	d7,d7
+	add.w	d7,d7
+	move.l	(\table,d7.w),d7
+	lsl.l	#8,\destination
+	add.l	d7,\destination
+	swap	\destination
+	.endm
+
+	/* The frame's left sample, bytes 0 (and 1), for \table. \reload skips
+	   the load when d7 still holds the sample; \zero first clears the
+	   destination's upper word for a Write that leaves a side empty. */
+	.macro	table_left_product kind, table, destination, size, integer, reload=1, zero=0
+ .ifc \kind,word
+  .if \reload
+	table_load 0,\size,\integer
+	table_index
+  .endif
+  .if \zero
+	moveq	#0,\destination
+  .endif
+	table_word \table,\destination
+ .else
+	table_word_product \table,\destination,0,1,\size,\integer
+ .endif
+	.endm
+
+	/* The frame's right sample: the same byte for single sources, the
+	   second byte of a byte pair, bytes 2 and 3 of a word pair. */
+	.macro	table_right_product kind, table, destination, size, pair, integer, zero=0
+ .if \pair == 0
+  .ifc \kind,word
+   .if \zero
+	moveq	#0,\destination
+   .endif
+	table_word \table,\destination
+  .else
+	table_word_product \table,\destination,0,1,\size,\integer
+  .endif
+ .elseif \size == 4
+	table_word_product \table,\destination,2,3,\size,\integer
+ .else
+	table_load 1,\size,\integer
+	table_index
+  .if \zero
+	moveq	#0,\destination
+  .endif
+	table_word \table,\destination
+ .endif
+	.endm
+
+	.macro	table_store_one channels, operation, kind
  .ifc \operation,move
- .if \channels == 1
+  .ifc \kind,word
+   .if \channels == 1
 	swap	d1
- .endif
+   .endif
 	move.l	d1,(a1)+
- .if \channels == 1
+   .if \channels == 1
 	swap	d1
- .endif
+   .endif
+  .else
+   .if \channels == 1
+	swap	d1
+	clr.w	d1
+	move.l	d1,(a1)+
+   .else
+	move.w	d1,d7
+	moveq	#0,d1
+	move.w	d7,d1
+	move.l	d1,(a1)+
+   .endif
+  .endif
  .else
 	\operation\().w	d1,(a1)+
 	addq.l	#2,a1
  .endif
+	.endm
+	.macro	table_sample channels, operation, integer=0, size=1, pair=0, kind=word
+	table_frame \size,\integer
+ .if \channels == 3
+	table_left_product \kind,a2,d1,\size,\integer
+	\operation\().w	d1,(a1)+
+	table_right_product \kind,a4,d1,\size,\pair,\integer
+	\operation\().w	d1,(a1)+
+ .else
+  .if \pair == 1
+   .if \channels == 2
+	table_right_product \kind,a2,d1,\size,\pair,\integer
+   .else
+	table_left_product \kind,a2,d1,\size,\integer
+   .endif
+  .else
+	table_left_product \kind,a2,d1,\size,\integer
+  .endif
+	table_store_one \channels,\operation,\kind
  .endif
  .if \integer == 1
 	add.l	d5,a0
@@ -122,36 +285,36 @@ _BuildMixTable:
  .endif
 	.endm
 
-	.macro	table_loop channels, operation, integer=0
+	.macro	table_loop channels, operation, integer=0, size=1, pair=0, kind=word
 	tst.l	d0
-	beq.b	3f
+	table_branch beq,3f,\kind,\pair
 	subq.l	#1,d0
 1:
  .if \integer == 2
 	move.l	(a0)+,d3
  .endif
 	.rept	4
-	table_sample \channels,\operation,\integer
+	table_sample \channels,\operation,\integer,\size,\pair,\kind
 	.endr
 	dbra	d0,1b
 	/* Continue after the low-word counter wraps for very large segments. */
 	sub.l	#0x10000,d0
-	bcc.b	1b
+	table_branch bcc,1b,\kind,\pair
 3:
 	tst.l	d2
-	beq.b	5f
+	table_branch beq,5f,\kind,\pair
 4:
  .if \integer == 2
-	table_sample \channels,\operation,1
+	table_sample \channels,\operation,1,\size,\pair,\kind
  .else
-	table_sample \channels,\operation,\integer
+	table_sample \channels,\operation,\integer,\size,\pair,\kind
  .endif
 	subq.l	#1,d2
 	bne.b	4b
 5:
 	.endm
 
-	.macro	table_counted operation, integer
+	.macro	table_counted operation, integer, size=1, pair=0, kind=word
 	move.l	d0,d2
 	and.l	#3,d2
 	lsr.l	#2,d0
@@ -159,16 +322,16 @@ _BuildMixTable:
 	beq	60f
 	cmp.l	#2,72(sp)
 	beq	50f
-	table_loop 3,\operation,\integer
+	table_loop 3,\operation,\integer,\size,\pair,\kind
 	bra	70f
 50:
 	move.l	a4,a2
  .ifc \operation,move
 	moveq	#0,d1
-	table_loop 2,\operation,\integer
+	table_loop 2,\operation,\integer,\size,\pair,\kind
  .else
 	addq.l	#2,a1
-	table_loop 1,\operation,\integer
+	table_loop 2,\operation,\integer,\size,\pair,\kind
 	subq.l	#2,a1
  .endif
 	bra	70f
@@ -176,26 +339,47 @@ _BuildMixTable:
  .ifc \operation,move
 	moveq	#0,d1
  .endif
-	table_loop 1,\operation,\integer
+	table_loop 1,\operation,\integer,\size,\pair,\kind
 70:
 	.endm
 
-	.macro	table_cached_load channels, operation
-	move.b	(a0),d7
-	table_index
- .ifc \operation,move
- .if \channels != 3
-	moveq	#0,d1
- .endif
- .endif
-	table_word a2,d1
+	.macro	table_cached_load channels, operation, size=1, pair=0, kind=word
  .if \channels == 3
-	table_word a4,d2
+	table_left_product \kind,a2,d1,\size,1
+	table_right_product \kind,a4,d2,\size,\pair,1
  .else
  .ifc \operation,move
- .if \channels == 1
+  .if \pair == 1
+   .if \channels == 2
+	table_right_product \kind,a2,d1,\size,\pair,1,1
+   .else
+	table_left_product \kind,a2,d1,\size,1,1,1
+   .endif
+  .else
+	table_left_product \kind,a2,d1,\size,1,1,1
+  .endif
+  .if \channels == 1
 	swap	d1
- .endif
+  .endif
+  .ifc \kind,long
+   .if \channels == 1
+	clr.w	d1
+   .else
+	move.w	d1,d7
+	moveq	#0,d1
+	move.w	d7,d1
+   .endif
+  .endif
+ .else
+  .if \pair == 1
+   .if \channels == 2
+	table_right_product \kind,a2,d1,\size,\pair,1
+   .else
+	table_left_product \kind,a2,d1,\size,1
+   .endif
+  .else
+	table_left_product \kind,a2,d1,\size,1
+  .endif
  .endif
  .endif
 	.endm
@@ -228,59 +412,60 @@ _BuildMixTable:
 
 /* Four output frames per counter branch, retaining products between source
    advances. Carry handlers load only when another output frame needs data. */
-	.macro	table_cached channels, operation
+	.macro	table_cached channels, operation, size=1, pair=0, kind=word
 	move.l	d0,d5
 	and.l	#3,d5
 	lsr.l	#2,d0
 	beq	20f
 	subq.l	#1,d0
 10:
-	table_cached_load \channels,\operation
+	table_cached_load \channels,\operation,\size,\pair,\kind
 1:
 	table_cached_store \channels,\operation
-	bcc.b	2f
-	addq.l	#1,a0
-	table_cached_load \channels,\operation
+	table_branch bcc,2f,\kind,\pair
+	addq.l	#\size,a0
+	table_cached_load \channels,\operation,\size,\pair,\kind
 2:
 	table_cached_store \channels,\operation
-	bcc.b	3f
-	addq.l	#1,a0
-	table_cached_load \channels,\operation
+	table_branch bcc,3f,\kind,\pair
+	addq.l	#\size,a0
+	table_cached_load \channels,\operation,\size,\pair,\kind
 3:
 	table_cached_store \channels,\operation
-	bcc.b	4f
-	addq.l	#1,a0
-	table_cached_load \channels,\operation
+	table_branch bcc,4f,\kind,\pair
+	addq.l	#\size,a0
+	table_cached_load \channels,\operation,\size,\pair,\kind
 4:
 	table_cached_store \channels,\operation
-	bcs.b	14f
+	table_branch bcs,14f,\kind,\pair
 	dbra	d0,1b
 	bra.b	20f
 14:
-	addq.l	#1,a0
+	addq.l	#\size,a0
 	dbra	d0,10b
 20:
 	move.l	d5,d0
-	beq.b	24f
+	table_branch beq,24f,\kind,\pair
 	subq.l	#1,d0
 21:
-	table_cached_load \channels,\operation
+	table_cached_load \channels,\operation,\size,\pair,\kind
 22:
 	table_cached_store \channels,\operation
 	bcs.b	23f
 	dbra	d0,22b
 	bra.b	24f
 23:
-	addq.l	#1,a0
+	addq.l	#\size,a0
 	dbra	d0,21b
 24:
 	.endm
 
 /* Explicit-table helper; the common ADDFUNC ABI remains unchanged.
    Stack: count, left table, right table, source, destination**, Add (64),
-   Offset*, channels.
+   Offset*, channels. \size is the source frame size in bytes, \pair marks
+   a frame with separate left and right samples, \kind the table entries.
    Only forward active segments are dispatched here. */
-	.macro	table_entry name, operation
+	.macro	table_entry name, operation, size=1, pair=0, kind=word
 	.globl	\name
 \name:
 	movem.l	d2-d7/a2-a4,-(sp)
@@ -306,8 +491,17 @@ _BuildMixTable:
 	bhi	.Ltable_regular\@
 	/* Re-reading is observable if the output overlaps its source. Use the
 	   ordinary loop then; samples bounds the sub-unity source span. */
+ .if \size == 1
 	move.l	a0,d2
 	add.l	d3,d2
+ .else
+	move.l	d3,d2
+  .if \size == 4
+	add.l	d2,d2
+  .endif
+	add.l	d2,d2
+	add.l	a0,d2
+ .endif
 	cmp.l	a1,d2
 	bcs.b	.Ltable_source_before\@
 	sub.l	a1,d2
@@ -319,40 +513,53 @@ _BuildMixTable:
 .Ltable_source_before\@:
 	move.l	a1,d1
 	sub.l	d2,d1
+ .if \size != 1
+  .if \size == 2
+	lsr.l	#1,d1
+  .else
+	lsr.l	#2,d1
+  .endif
+ .endif
 	cmp.l	d0,d1
 	bcs	.Ltable_regular\@
 .Ltable_cache_source\@:
-	add.l	d3,a0
+	table_skip \size
 	cmp.l	#3,72(sp)
 	bne	40f
-	table_cached 3,\operation
+	table_cached 3,\operation,\size,\pair,\kind
 	bra	.Ltable_cached_end\@
 40:
 	cmp.l	#1,72(sp)
 	beq	42f
 	move.l	a4,a2
  .ifc \operation,move
-	table_cached 2,\operation
+	table_cached 2,\operation,\size,\pair,\kind
  .else
 	addq.l	#2,a1
-	table_cached 1,\operation
+	table_cached 2,\operation,\size,\pair,\kind
 	subq.l	#2,a1
  .endif
 	bra	.Ltable_cached_end\@
 42:
-	table_cached 1,\operation
+	table_cached 1,\operation,\size,\pair,\kind
 .Ltable_cached_end\@:
 	move.l	a0,d3
 	sub.l	52(sp),d3
+ .if \size == 2
+	lsr.l	#1,d3
+ .elseif \size == 4
+	lsr.l	#2,d3
+ .endif
 	bra	6f
 .Ltable_regular\@:
 	tst.w	d6
 	beq	.Ltable_integer\@
-	table_counted \operation,0
+	table_counted \operation,0,\size,\pair,\kind
 	bra	6f
 .Ltable_integer\@:
 	/* An integral step leaves the fractional phase unchanged. */
-	add.l	d3,a0
+	table_skip \size
+ .if \size == 1
 	cmp.l	#1,d5
 	bne	.Ltable_stride\@
 	cmp.l	#65536,d0
@@ -380,12 +587,27 @@ _BuildMixTable:
 .Ltable_unit\@:
 	table_counted \operation,2
 	bra	.Ltable_pointer_end\@
+ .else
+	/* Wider frames walk a pointer that advances by whole frames. */
+	add.l	d5,d5
+  .if \size == 4
+	add.l	d5,d5
+  .endif
+ .endif
 .Ltable_stride\@:
-	table_counted \operation,1
+	table_counted \operation,1,\size,\pair,\kind
 .Ltable_pointer_end\@:
 	move.l	a0,d3
 	sub.l	52(sp),d3
+ .if \size == 2
+	lsr.l	#1,d3
+ .elseif \size == 4
+	lsr.l	#2,d3
+ .endif
 6:
+ .if \size != 1
+	move.l	68(sp),a3
+ .endif
 	move.l	d3,(a3)
 	move.w	d4,4(a3)
 	move.l	56(sp),a3
@@ -396,5 +618,40 @@ _BuildMixTable:
 	rts
 	.endm
 
+
 	table_entry _AddLofiByteStereoTable, add
 	table_entry _WriteLofiByteStereoTable, move
+	table_entry _AddLofiBytesStereoTable, add, 2, 1
+	table_entry _WriteLofiBytesStereoTable, move, 2, 1
+
+ .if CPU < 68020
+/* Fill a table with the exact 32-bit products of a scale and the byte
+   values -128 to 255, one run of additions without a multiplication. */
+	.globl	_BuildMixLongTable
+_BuildMixLongTable:
+	move.l	d2,-(sp)
+	move.l	8(sp),a0
+	move.l	12(sp),d1
+	/* Entry k holds (k - 128) * scale: the run starts at byte -128. */
+	move.l	d1,d0
+	lsl.l	#7,d0
+	neg.l	d0
+	move.l	a0,a1
+	bsr.b	.Lbuild_long_half
+	move.l	(sp)+,d2
+	rts
+.Lbuild_long_half:
+	moveq	#47,d2
+.Lbuild_long_half_loop:
+	.rept	8
+	move.l	d0,(a1)+
+	add.l	d1,d0
+	.endr
+	dbra	d2,.Lbuild_long_half_loop
+	rts
+
+	table_entry _AddLofiWordStereoTable, add, 2, 0, long
+	table_entry _WriteLofiWordStereoTable, move, 2, 0, long
+	table_entry _AddLofiWordsStereoTable, add, 4, 1, long
+	table_entry _WriteLofiWordsStereoTable, move, 4, 1, long
+ .endif

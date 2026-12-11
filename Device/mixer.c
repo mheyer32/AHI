@@ -148,6 +148,9 @@ InitMixroutine( struct AHIPrivAudioCtrl *audioctrl )
 
   audioctrl->ahiac_MixTables = NULL;
   audioctrl->ahiac_NextMixTable = 0;
+#ifdef AHI_MIX_LONG_TABLES
+  audioctrl->ahiac_MixLongTables = NULL;
+#endif
   if( audioctrl->ahiac_ChannelDatas == NULL
       || audioctrl->ahiac_SoundDatas == NULL )
     return FALSE;
@@ -157,6 +160,12 @@ InitMixroutine( struct AHIPrivAudioCtrl *audioctrl )
     audioctrl->ahiac_MixTables = AHIAllocVec(
         2UL * audioctrl->ac.ahiac_Channels * sizeof( struct AHIMixTable ),
         data_flags );
+#ifdef AHI_MIX_LONG_TABLES
+  if( MixBackend == MB_NATIVE && audioctrl->ac.ahiac_BuffType == AHIST_S16S )
+    audioctrl->ahiac_MixLongTables = AHIAllocVec(
+        2UL * audioctrl->ac.ahiac_Channels * sizeof( struct AHIMixLongTable ),
+        data_flags );
+#endif
 #endif
 
   // Now link the list and fill in the channel number for each structure.
@@ -167,6 +176,9 @@ InitMixroutine( struct AHIPrivAudioCtrl *audioctrl )
     struct AHIChannelData *cd;
     struct AHISoundData   *sd;
     int                    i;
+#ifdef AHI_MIX_LONG_TABLES
+    struct AHIChannelData *table_cd;
+#endif
 
     cd = audioctrl->ahiac_ChannelDatas;
 
@@ -188,6 +200,19 @@ InitMixroutine( struct AHIPrivAudioCtrl *audioctrl )
 
     // Clear the last link;
     cd->cd_Succ = NULL;
+
+#ifdef AHI_MIX_LONG_TABLES
+    if( audioctrl->ahiac_MixLongTables != NULL )
+    {
+      table_cd = audioctrl->ahiac_ChannelDatas;
+
+      for( i = 0; i < audioctrl->ac.ahiac_Channels; i++ )
+      {
+        table_cd[i].cd_LeftLongTable = &audioctrl->ahiac_MixLongTables[2 * i];
+        table_cd[i].cd_RightLongTable = &audioctrl->ahiac_MixLongTables[2 * i + 1];
+      }
+    }
+#endif
 
 
     sd = audioctrl->ahiac_SoundDatas;
@@ -247,6 +272,11 @@ CleanUpMixroutine( struct AHIPrivAudioCtrl *audioctrl )
 
   AHIFreeVec( audioctrl->ahiac_MixTables );
   audioctrl->ahiac_MixTables = NULL;
+
+#ifdef AHI_MIX_LONG_TABLES
+  AHIFreeVec( audioctrl->ahiac_MixLongTables );
+  audioctrl->ahiac_MixLongTables = NULL;
+#endif
 }
 
 
@@ -717,8 +747,63 @@ SelectAddRoutine ( Fixed     VolumeLeft,
 }
 
 
-/* Every m68k backend mixes byte sources with the table helper's gain and
-   phase precision. Leave its zero-crossing and silent paths intact. */
+/* LoFi routines whose forward segments mix through tables. Returns the
+   source frame size in bytes, or zero when the tables are missing or the
+   channel keeps its configured routine. */
+static LONG
+TableFrameSize( struct AHIPrivAudioCtrl *audioctrl, APTR routine )
+{
+  if( audioctrl->ahiac_MixTables != NULL )
+  {
+    if( routine == (APTR) AddLofiByteStereo )
+      return 1;
+    if( routine == (APTR) AddLofiBytesStereo )
+      return 2;
+  }
+#ifdef AHI_MIX_LONG_TABLES
+  if( audioctrl->ahiac_MixLongTables != NULL )
+  {
+    if( routine == (APTR) AddLofiWordStereo )
+      return 2;
+    if( routine == (APTR) AddLofiWordsStereo )
+      return 4;
+  }
+#endif
+  return 0;
+}
+
+/* The gain a table path uses: the scale itself for 16-bit sources, its
+   upper 16 bits for byte sources. Returns TRUE for 16-bit sources. */
+static BOOL
+TableGains( struct AHIChannelData *cd, LONG *left, LONG *right )
+{
+  *left = cd->cd_ScaleLeft;
+  *right = cd->cd_ScaleRight;
+  if( cd->cd_AddRoutine == (APTR) AddLofiByteStereo
+      || cd->cd_AddRoutine == (APTR) AddLofiBytesStereo )
+  {
+    *left = (WORD) ( cd->cd_ScaleLeft >> 8 );
+    *right = (WORD) ( cd->cd_ScaleRight >> 8 );
+    return FALSE;
+  }
+  return TRUE;
+}
+
+/* The helpers for wider frames read each frame after writing the previous
+   one. Output that overlaps the source therefore keeps the configured
+   routine, which reads a frame before it writes. */
+static BOOL
+TableOverlap( struct AHIChannelData *cd, LONG frame, void **dst, LONG samples )
+{
+  ULONG first = (ULONG) cd->cd_DataStart + frame * (ULONG) (cd->cd_Offset >> 32);
+  ULONG dest = (ULONG) *dst;
+
+  return first < dest + 4 * (ULONG) samples
+         && dest < first + frame * (ULONG) samples;
+}
+
+/* Table helpers keep each m68k backend's gain and phase precision and
+   leave its zero-crossing and silent paths to the configured routine. */
 static LONG
 AddChannelSamples( struct AHIPrivAudioCtrl *audioctrl,
                    struct AHIChannelData *cd, LONG samples,
@@ -736,32 +821,69 @@ AddChannelSamples( struct AHIPrivAudioCtrl *audioctrl,
     cd->cd_TempStartPointLFE = cd->cd_StartPointLFE;
   }
 #if defined(__mc68000__)
-  if( initialize || ( !stop_at_zero && audioctrl->ahiac_MixTables != NULL
-      && cd->cd_AddRoutine == (APTR) AddLofiByteStereo
-      && ( (WORD) (cd->cd_ScaleLeft >> 8) != 0
-           || (WORD) (cd->cd_ScaleRight >> 8) != 0 ) ) )
   {
-    WORD left = (WORD) (cd->cd_ScaleLeft >> 8);
-    WORD right = (WORD) (cd->cd_ScaleRight >> 8);
-    const WORD *left_samples, *right_samples;
-    /* A different channel can evict either reference between segments. */
-    if( left == 0 )
-      cd->cd_LeftTable = NULL;
-    else if( cd->cd_LeftTable == NULL || cd->cd_LeftTable->gain != left )
-      cd->cd_LeftTable = FindMixTable( audioctrl, left, NULL );
-    if( right == 0 )
-      cd->cd_RightTable = NULL;
-    else if( cd->cd_RightTable == NULL || cd->cd_RightTable->gain != right )
-      cd->cd_RightTable = FindMixTable( audioctrl, right, cd->cd_LeftTable );
-    left_samples = cd->cd_LeftTable ? cd->cd_LeftTable->samples : NULL;
-    right_samples = cd->cd_RightTable ? cd->cd_RightTable->samples : NULL;
-    if( initialize )
-      return WriteLofiByteStereoTable( samples, left_samples, right_samples,
-          cd->cd_DataStart, dst, cd->cd_Add, &cd->cd_Offset,
-          left == 0 ? 2 : (right == 0 ? 1 : 3) );
-    return AddLofiByteStereoTable( samples, left_samples, right_samples,
-        cd->cd_DataStart, dst, cd->cd_Add, &cd->cd_Offset,
-        left == 0 ? 2 : (right == 0 ? 1 : 3) );
+    APTR routine = cd->cd_AddRoutine;
+    LONG left, right;
+    LONG frame = TableFrameSize( audioctrl, routine );
+    BOOL words = TableGains( cd, &left, &right );
+
+    if( initialize || ( !stop_at_zero && frame != 0
+                       && ( left != 0 || right != 0 )
+                       && ( frame == 1
+                            || !TableOverlap( cd, frame, dst, samples ) ) ) )
+    {
+      LONG channels = left == 0 ? 2 : ( right == 0 ? 1 : 3 );
+
+      if( words )
+      {
+#ifdef AHI_MIX_LONG_TABLES
+        struct AHIMixLongTable *left_table = cd->cd_LeftLongTable;
+        struct AHIMixLongTable *right_table = cd->cd_RightLongTable;
+
+        if( left_table->scale != left )
+        {
+          BuildMixLongTable( left_table->samples, left );
+          left_table->scale = left;
+        }
+        if( right_table->scale != right )
+        {
+          BuildMixLongTable( right_table->samples, right );
+          right_table->scale = right;
+        }
+        if( routine == (APTR) AddLofiWordStereo )
+          return ( initialize ? WriteLofiWordStereoTable : AddLofiWordStereoTable )(
+              samples, left_table->samples + 128, right_table->samples + 128,
+              cd->cd_DataStart, dst, cd->cd_Add, &cd->cd_Offset, channels );
+        return ( initialize ? WriteLofiWordsStereoTable : AddLofiWordsStereoTable )(
+            samples, left_table->samples + 128, right_table->samples + 128,
+            cd->cd_DataStart, dst, cd->cd_Add, &cd->cd_Offset, channels );
+#endif
+      }
+      else
+      {
+        const WORD *left_samples, *right_samples;
+
+        /* A different channel can evict either reference between segments. */
+        if( left == 0 )
+          cd->cd_LeftTable = NULL;
+        else if( cd->cd_LeftTable == NULL || cd->cd_LeftTable->gain != left )
+          cd->cd_LeftTable = FindMixTable( audioctrl, (WORD) left, NULL );
+        if( right == 0 )
+          cd->cd_RightTable = NULL;
+        else if( cd->cd_RightTable == NULL || cd->cd_RightTable->gain != right )
+          cd->cd_RightTable = FindMixTable( audioctrl, (WORD) right,
+                                            cd->cd_LeftTable );
+        left_samples = cd->cd_LeftTable ? cd->cd_LeftTable->samples : NULL;
+        right_samples = cd->cd_RightTable ? cd->cd_RightTable->samples : NULL;
+        if( routine == (APTR) AddLofiBytesStereo )
+          return ( initialize ? WriteLofiBytesStereoTable : AddLofiBytesStereoTable )(
+              samples, left_samples, right_samples, cd->cd_DataStart, dst,
+              cd->cd_Add, &cd->cd_Offset, channels );
+        return ( initialize ? WriteLofiByteStereoTable : AddLofiByteStereoTable )(
+            samples, left_samples, right_samples, cd->cd_DataStart, dst,
+            cd->cd_Add, &cd->cd_Offset, channels );
+      }
+    }
   }
 #endif
   return ((ADDFUNC *) cd->cd_AddRoutine)( samples,
@@ -803,7 +925,12 @@ Mix( struct Hook*             unused_Hook,
   UBYTE *unwritten = NULL;
 
 #if defined(__mc68000__)
-  if( MixBackend == MB_NATIVE && audioctrl->ahiac_MixTables != NULL
+  if( MixBackend == MB_NATIVE
+      && ( audioctrl->ahiac_MixTables != NULL
+#ifdef AHI_MIX_LONG_TABLES
+           || audioctrl->ahiac_MixLongTables != NULL
+#endif
+         )
       && audioctrl->ac.ahiac_BuffType == AHIST_S16S
       && audioctrl->ahiac_WetList != NULL )
     unwritten = buffer_start;
@@ -955,11 +1082,13 @@ Mix( struct Hook*             unused_Hook,
             if( unwritten != NULL )
             {
               ULONG source = (ULONG) cd->cd_DataStart;
-              if( cd->cd_AddRoutine == (APTR) AddLofiByteStereo
-                  && ( (WORD)(cd->cd_ScaleLeft >> 8) != 0
-                       || (WORD)(cd->cd_ScaleRight >> 8) != 0 )
+              LONG frame, left, right;
+
+              frame = TableFrameSize( audioctrl, cd->cd_AddRoutine );
+              TableGains( cd, &left, &right );
+              if( frame != 0 && ( left != 0 || right != 0 )
                   && !( source < (ULONG) buffer_end
-                        && source + (ULONG)(cd->cd_LastOffset >> 32)
+                        && source + frame * (ULONG)(cd->cd_LastOffset >> 32)
                            >= (ULONG) buffer_start ) )
                 initialize = TRUE;
               else

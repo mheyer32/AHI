@@ -103,6 +103,12 @@ struct AHISoundData
   ULONG   sd_Length;
 };
 
+/* The 68000 and 68010 C backend mixes 16-bit sources through LONG tables. */
+#if defined(__mc68000__) && !defined(__mc68020__) && !defined(__mc68030__) && \
+    !defined(__mc68040__) && !defined(__mc68060__)
+#define AHI_MIX_LONG_TABLES 1
+#endif
+
 /* Private AHIChannelData */
 
 struct AHIChannelData
@@ -197,6 +203,10 @@ struct AHIChannelData
   LONG    cd_AntiClickCount;
   struct AHIMixTable *cd_LeftTable;
   struct AHIMixTable *cd_RightTable;
+#ifdef AHI_MIX_LONG_TABLES
+  struct AHIMixLongTable *cd_LeftLongTable;
+  struct AHIMixLongTable *cd_RightLongTable;
+#endif
 };
 
 #define AHIACB_NOMIXING 31              /* private ahiac_Flags flag */
@@ -243,6 +253,9 @@ struct AHIPrivAudioCtrl
   struct AHIsubIFace*        ahiac_IAHIsub;
   #endif
   struct AHIMixTable*         ahiac_MixTables;
+#ifdef AHI_MIX_LONG_TABLES
+  struct AHIMixLongTable*        ahiac_MixLongTables;
+#endif
   ULONG                      ahiac_NextMixTable;
 };
 

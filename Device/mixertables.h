@@ -11,6 +11,18 @@ struct AHIMixTable
 
 void BuildMixTable( WORD *samples, LONG gain );
 
+/* Exact 32-bit products of a scale for 16-bit sources on the 68000 and
+   68010, one pair per channel, rebuilt when the scale changes. Entry k
+   holds (k - 128) * scale: a signed high byte indexes back from entry 128,
+   an unsigned low byte forward from it. */
+struct AHIMixLongTable
+{
+  LONG scale;
+  LONG samples[384];
+};
+
+void BuildMixLongTable( LONG *samples, LONG scale );
+
 #if defined(__mc68000__)
 static struct AHIMixTable *
 FindMixTable( struct AHIPrivAudioCtrl *audioctrl, WORD gain,
@@ -77,5 +89,27 @@ LONG AddLofiByteStereoTable( LONG samples, const WORD *left, const WORD *right,
 LONG WriteLofiByteStereoTable( LONG samples, const WORD *left, const WORD *right,
                               const UBYTE *src, void **destination,
                               Fixed64 add, Fixed64 *offset, LONG channels );
+
+LONG AddLofiBytesStereoTable( LONG samples, const WORD *left, const WORD *right,
+                              const UBYTE *src, void **destination,
+                              Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiBytesStereoTable( LONG samples, const WORD *left, const WORD *right,
+                                const UBYTE *src, void **destination,
+                                Fixed64 add, Fixed64 *offset, LONG channels );
+
+#ifdef AHI_MIX_LONG_TABLES
+LONG AddLofiWordStereoTable( LONG samples, const LONG *left, const LONG *right,
+                           const WORD *src, void **destination,
+                           Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiWordStereoTable( LONG samples, const LONG *left, const LONG *right,
+                             const WORD *src, void **destination,
+                             Fixed64 add, Fixed64 *offset, LONG channels );
+LONG AddLofiWordsStereoTable( LONG samples, const LONG *left, const LONG *right,
+                             const WORD *src, void **destination,
+                             Fixed64 add, Fixed64 *offset, LONG channels );
+LONG WriteLofiWordsStereoTable( LONG samples, const LONG *left, const LONG *right,
+                               const WORD *src, void **destination,
+                               Fixed64 add, Fixed64 *offset, LONG channels );
+#endif
 
 #endif
