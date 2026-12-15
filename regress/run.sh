@@ -1,13 +1,14 @@
 #!/bin/sh
-# Tests of ahi.device, AddAudioModes and AHI-Handler without an Amiga:
-# run.sh [Device directory]   The other two must be next to it.
+# Tests of ahi.device, AddAudioModes, AHI-Handler and the drivers without an Amiga:
+# run.sh [Device directory]   The other three must be next to it.
 # Needs gcc -m32, the NDK headers (NDK=directory, default: Bebbo's GCC) and, in
-# the path, m68k-amigaos-gcc and vamos (amitools).
+# the path, m68k-amigaos-gcc, sfdc, vasmm68k_mot and vamos (amitools).
 
 set -e
 
 here=$(cd "$(dirname "$0")" && pwd)
 dev=$(cd "${1:-$here/../Device}" && pwd)
+drv=$dev/../Drivers
 ndk=${NDK:-/opt/amiga/m68k-amigaos/ndk-include}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -15,7 +16,7 @@ trap 'rm -rf "$tmp"' EXIT
 # fake.h replaces these
 mkdir "$tmp/proto" "$tmp/clib" "$tmp/devices"
 for h in config.h clib/alib_protos.h devices/timer.h proto/exec.h proto/dos.h \
-         proto/gadtools.h proto/graphics.h proto/iffparse.h proto/intuition.h \
+         proto/asl.h proto/datatypes.h proto/gadtools.h proto/graphics.h proto/iffparse.h proto/intuition.h \
          proto/locale.h proto/timer.h proto/utility.h proto/ahi.h proto/ahi_sub.h
 do
   : > "$tmp/$h"
@@ -49,6 +50,9 @@ host "$here/test_audio.c" "$dev/audioctrl.c" "$dev/effectinit.c" "$dev/sound.c" 
      "$tmp/table.c" "$dev"/addroutines_*.c
 host "$here/test_requester.c" "$dev/localize.c"
 host "$here/test_handler.c"
+host -I"$drv/Common" -I"$drv/Filesave" "$here/test_filesave.c"
+host -I"$drv/Common" -I"$drv/Filesave" "$here/test_drivers.c"
+host -I"$drv/Common" -I"$drv/Device" -DDEVICE "$here/test_drivers.c"
 
 # addroutines_68k.s has its own code for the 68060; the 68020 runs both
 mkdir "$tmp/m68k"
@@ -64,5 +68,14 @@ do
   # By default, all running vamos share one RAM: and the second one fails
   vamos --vols-base-dir "$tmp/vols" -C 68020 "$tmp/testadd" || rc=1
 done
+
+mkdir "$tmp/lvo"
+sfdc --target=m68k-amigaos --mode=lvo "$here/../Include/SFD/ahi_sub_lib.sfd" \
+     --output="$tmp/lvo/ahi_sub_lib.i"
+vasmm68k_mot -m68020 -D__CPU=68020 -Fhunk -nowarn=2064 -quiet -I"$drv/Paula" -I"$tmp" \
+    -I"$here/../Include/Asm" -I"$ndk" -o "$tmp/paula.o" "$here/test_paula.a"
+m68k-amigaos-gcc -noixemul -m68020 -std=gnu89 -O1 -Wall -I"$here/../Include/C" \
+    "$here/test_paula.c" "$tmp/paula.o" -o "$tmp/testpaula"
+vamos --vols-base-dir "$tmp/vols" -C 68020 -H ignore -l hw:error "$tmp/testpaula" || rc=1
 
 exit $rc

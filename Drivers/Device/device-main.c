@@ -327,7 +327,7 @@ _AHIsub_GetAttr( ULONG                   attribute,
       return (LONG) LibIDString;
 
     case AHIDB_Record:
-      return TRUE;
+      return FALSE;
 
     case AHIDB_Realtime:
       return TRUE;
