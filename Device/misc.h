@@ -35,9 +35,6 @@ struct Node *
 FindNode ( struct List *list,
            struct Node *node );
 
-int
-Fixed2Shift( Fixed f );
-
 void
 ReqA( const char* text, APTR args );
 

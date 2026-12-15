@@ -404,7 +404,6 @@ _AHI_AddAudioMode( struct TagItem* DBtags,
       rc = TRUE;
     }
 
-unlock:
     UnlockDatabase(audiodb);
   }
 
