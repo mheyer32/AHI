@@ -449,6 +449,11 @@ void FillUnit() {
   ULONG id;
   double db;
 
+  if( state.ModeSelected == ~0 )
+  {
+    return;  // The mode is missing, and the state has no settings to store
+  }
+
   unit = (struct UnitNode *) GetNode(state.UnitSelected, UnitList);
 
   if(unit->prefs.ahiup_Unit != AHI_NO_UNIT) {
@@ -458,10 +463,7 @@ void FillUnit() {
     unit->prefs.ahiup_Channels    = 0;
   }
 
-  if( state.ModeSelected != ~0 )
-  {
-    mode = (struct ModeNode *) GetNode(state.ModeSelected, ModeList);
-  }
+  mode = (struct ModeNode *) GetNode(state.ModeSelected, ModeList);
 
   if( mode != NULL )
   {

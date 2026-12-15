@@ -1,6 +1,6 @@
 #!/bin/sh
-# Tests of ahi.device, AddAudioModes, AHI-Handler and the drivers without an Amiga:
-# run.sh [Device directory]   The other three must be next to it.
+# Tests of ahi.device, AddAudioModes, AHI-Handler, Prefs and the drivers without an
+# Amiga: run.sh [Device directory]   The others must be next to it.
 # NORACE=1 leaves out the slow one, with an interrupt after every instruction.
 # Needs gcc -m32, the NDK headers (NDK=directory, default: Bebbo's GCC) and, in
 # the path, m68k-amigaos-gcc, sfdc, vasmm68k_mot and vamos (amitools).
@@ -18,7 +18,7 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/proto" "$tmp/clib" "$tmp/devices"
 for h in config.h clib/alib_protos.h devices/timer.h proto/exec.h proto/dos.h \
          proto/asl.h proto/datatypes.h proto/gadtools.h proto/graphics.h proto/iffparse.h proto/intuition.h \
-         proto/locale.h proto/timer.h proto/utility.h proto/ahi.h proto/ahi_sub.h
+         proto/icon.h proto/locale.h proto/timer.h proto/utility.h proto/ahi.h proto/ahi_sub.h
 do
   : > "$tmp/$h"
 done
@@ -53,6 +53,7 @@ host "$here/test_audio.c" "$dev/audioctrl.c" "$dev/effectinit.c" "$dev/sound.c" 
      "$tmp/table.c" "$dev"/addroutines_*.c
 host "$here/test_requester.c" "$dev/localize.c"
 host "$here/test_handler.c"
+host -I"$dev/../AHI" "$here/test_prefs.c" -lm
 host -I"$drv/Common" -I"$drv/Filesave" "$here/test_filesave.c"
 host -I"$drv/Common" -I"$drv/Filesave" "$here/test_drivers.c"
 host -I"$drv/Common" -I"$drv/Device" -DDEVICE "$here/test_drivers.c"
