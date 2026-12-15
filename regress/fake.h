@@ -36,6 +36,7 @@ struct CollectionItem *FindCollection(struct IFFHandle *iff, LONG type, LONG id)
 struct StoredProperty *FindProp(struct IFFHandle *iff, LONG type, LONG id);
 
 struct AHIAudioCtrl *AHI_AllocAudioA(struct TagItem *tags);
+struct TagItem *NextTagItem(struct TagItem **tags);
 
 #define TAGS(...) ((struct TagItem *) (ULONG []) { __VA_ARGS__ })
 

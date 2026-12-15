@@ -1505,7 +1505,11 @@ Mix( struct Hook*             unused_Hook,
             {
 	    ULONG lo = (ULONG) (cd->cd_LastOffset >> 32);
 
-	    switch( cd->cd_Type ) {
+	    // A sound of length 0 ends before it starts
+	    BOOL  empty = !(cd->cd_Type & AHIST_BW)
+	                  && lo + 1 == (ULONG) cd->cd_FirstOffsetI;
+
+	    if( !empty ) switch( cd->cd_Type ) {
 
 	      case AHIST_M8S:
 		cd->cd_StartPointL = ((BYTE*) cd->cd_DataStart)[ lo ] << 8;
@@ -1663,6 +1667,14 @@ Mix( struct Hook*             unused_Hook,
 
             cd->cd_LoopChanges = cd->cd_Changes + 1;
             cd->cd_EOS = TRUE;      // signal End-Of-Sample
+
+            // Empty sounds can follow each other forever, so the next one
+            // has to wait for the next call
+            if( empty && cd->cd_Samples == 0 )
+            {
+              break;
+            }
+
             continue;               // .contchannel (same channel, new sound)
           }
         } // FreqOK && SoundOK
@@ -1904,5 +1916,8 @@ CalcSamples ( Fixed64 Add,
   if( (Add & 0xffff) == 0 && (Add >> 48) == 0 && (len >> 48) == 0 )
     return (LONG) ((ULONG) (len >> 16) / (ULONG) (Add >> 16) + 1);
 
-  return (LONG) ( len / Add ) + 1;
+  len /= Add;
+
+  // shortcut: a sound of more than 2^31 output samples (13 hours) is cut short
+  return len < 0x7fffffff ? (LONG) len + 1 : 0x7fffffff;
 }

@@ -323,6 +323,8 @@ _AHI_SetFreq ( UWORD                    channel,
       }
 
       add = ((freq << 16) / audioctrl->ac.ahiac_MixFreq) << shift;
+
+      if(add == 0) add = 1;     // 0 would never reach the end of the sound
     }
   }
   
@@ -339,7 +341,7 @@ _AHI_SetFreq ( UWORD                    channel,
     cd->cd_DelayedAdd     = cd->cd_NextAdd;
     cd->cd_DelayedFreqOK  = cd->cd_NextFreqOK;
 
-    // cd->cd_Samples is also calculated when it actually happens¹...
+    // cd->cd_Samples is also calculated when it actually happens 1)...
 
     cd->cd_DelayedSamples = CalcSamples( cd->cd_DelayedAdd,
                                          cd->cd_DelayedType,
@@ -356,7 +358,7 @@ _AHI_SetFreq ( UWORD                    channel,
       cd->cd_Add     = cd->cd_DelayedAdd;
       cd->cd_FreqOK  = cd->cd_DelayedFreqOK;
 
-      // ¹) Unless we're not using any delay, in which case it's recalculated
+      // 1) Unless we're not using any delay, in which case it's recalculated
       //    here instead.
 
       cd->cd_Samples = CalcSamples( cd->cd_Add,
@@ -893,12 +895,12 @@ _AHI_SetEffect( ULONG*                   effect,
 *           AHIST_SAMPLE - A pointer to a struct AHISampleInfo, filled with:
 *               ahisi_Type - Format of samples (four formats are supported).
 *                   AHIST_M8S: Mono, 8 bit signed (BYTEs).
-*                   AHIST_S8S: Stereo, 8 bit signed (2×BYTEs) (V4). 
+*                   AHIST_S8S: Stereo, 8 bit signed (2xBYTEs) (V4). 
 *                   AHIST_M16S: Mono, 16 bit signed (WORDs).
-*                   AHIST_S16S: Stereo, 16 bit signed (2×WORDs) (V4).
+*                   AHIST_S16S: Stereo, 16 bit signed (2xWORDs) (V4).
 *                   AHIST_M32S: Mono, 32 bit signed (LONGs). (V6)
-*                   AHIST_S32S: Stereo, 32 bit signed (2×LONGs) (V6).
-*                   AHIST_L7_1: 7.1, 32 bit signed (8×LONGs) (V6).
+*                   AHIST_S32S: Stereo, 32 bit signed (2xLONGs) (V6).
+*                   AHIST_L7_1: 7.1, 32 bit signed (8xLONGs) (V6).
 *               ahisi_Address - Address to the sample array.
 *               ahisi_Length - The size of the array, in samples.
 *               Don't even think of setting ahisi_Address to 0 and

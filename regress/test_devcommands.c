@@ -1,10 +1,11 @@
 /* CMD_FLUSH, CMD_RESET, AbortIO(), CMD_STOP/CMD_START and CMD_READ on one unit,
-   and OpenDevice() when something is missing.
+   OpenDevice() when something is missing, and sounds that could stop the mixer.
 
-   The real device.c, devcommands.c, misc.c and devsupp.c run on the host. Here
-   are the stand-ins for exec, dos, iffparse, AHI and a driver, a unit process
-   that runs when pump() is called, and the tests. Every test has its own
-   process, so one that hangs or crashes doesn't hide the others. */
+   The real device.c, devcommands.c, misc.c, devsupp.c, sound.c and mixer.c run
+   on the host. Here are the stand-ins for exec, dos, iffparse, the rest of AHI
+   and a driver, a unit process that runs when pump() is called, and the tests.
+   Every test has its own process, so one that hangs or crashes doesn't hide the
+   others. */
 
 #include <sanitizer/asan_interface.h>
 
@@ -14,11 +15,14 @@
 #include "gateway.h"
 #include "header.h"
 #include "misc.h"
+#include "mixer.h"
+#include "sound.h"
 
 #define CHECK(c) \
   do { if(!(c)) { printf("    line %d: %s\n", __LINE__, #c); failed = 1; } } while(0)
 
 #define FRAMES 8                /* size of the driver's record buffer */
+#define PASS   3                /* frames that the mixer makes in one call */
 
 struct Io
 {
@@ -31,6 +35,8 @@ struct Io
 struct Hw                       /* what AHI_AllocAudio() returns */
 {
   struct AHIPrivAudioCtrl a;
+  struct AHIChannelData   cd[8];
+  struct AHISoundData     sd[MAXSOUNDS];
   int   channels, recording;
   WORD *rec;
   char  eos[8], loaded[MAXSOUNDS];
@@ -262,19 +268,36 @@ static void valid(APTR ctrl)
 struct AHIAudioCtrl *AHI_AllocAudioA(struct TagItem *t)
 {
   static struct Library sublib;
+  int i;
 
   note('A');
   CHECK(hw == NULL);
   if(fail_alloc || !got()) return NULL;
 
   hw = calloc(1, sizeof(struct Hw));
-  hw->a.ahiac_SubLib = &sublib;
+  hw->a.ahiac_SubLib         = &sublib;
+  hw->a.ac.ahiac_Flags       = AHIACF_HIFI | AHIACF_VOL | AHIACF_PAN;
+  hw->a.ac.ahiac_MixFreq     = 44100;
+  hw->a.ac.ahiac_BuffType    = AHIST_S32S;
+  hw->a.ac.ahiac_BuffSamples = PASS;
+  hw->a.ahiac_BuffSizeNow    = PASS * 8;
+  hw->a.ahiac_MasterVolume   = 0x10000;
+  hw->a.ahiac_Channels2      = 1;
+  hw->a.ahiac_ChannelDatas   = hw->a.ahiac_WetList = hw->cd;
+  hw->a.ahiac_SoundDatas     = hw->sd;
 
   for(; t->ti_Tag != TAG_DONE; t++)
   {
-    if(t->ti_Tag == AHIA_Channels) hw->channels = t->ti_Data;
-    if(t->ti_Tag == AHIA_AudioID)  CHECK(t->ti_Data == prefs.ahiup_AudioMode);
-    if(t->ti_Tag == AHIA_MixFreq)  CHECK(t->ti_Data == prefs.ahiup_Frequency);
+    if(t->ti_Tag == AHIA_Channels)  hw->channels = t->ti_Data;
+    if(t->ti_Tag == AHIA_SoundFunc) hw->a.ac.ahiac_SoundFunc = (struct Hook *) t->ti_Data;
+    if(t->ti_Tag == AHIA_AudioID)   CHECK(t->ti_Data == prefs.ahiup_AudioMode);
+    if(t->ti_Tag == AHIA_MixFreq)   CHECK(t->ti_Data == prefs.ahiup_Frequency);
+  }
+
+  for(i = 0; i < hw->channels; i++)
+  {
+    hw->cd[i].cd_ChannelNo = i;
+    if(i > 0) hw->cd[i - 1].cd_Succ = &hw->cd[i];
   }
   return (struct AHIAudioCtrl *) hw;
 }
@@ -325,41 +348,68 @@ ULONG AHI_LoadSound(UWORD sound, ULONG type, APTR info, APTR ctrl)
 {
   valid(ctrl);
   hw->loaded[sound] = 1;
-  return AHIE_OK;
+  return _AHI_LoadSound(sound, type, info, ctrl, AHIBase);
 }
 
 void AHI_UnloadSound(UWORD sound, APTR ctrl)
 {
   valid(ctrl);
   hw->loaded[sound] = 0;
+  _AHI_UnloadSound(sound, ctrl, AHIBase);
 }
 
-/* As in sound.c: AHISF_IMM makes the mixer call SoundFunc() */
+/* AHISF_IMM makes the mixer call SoundFunc(); mix() needs to know */
 void AHI_SetSound(UWORD ch, UWORD sound, ULONG offset, LONG len, APTR ctrl, ULONG flags)
 {
   valid(ctrl);
   if(flags & AHISF_IMM) hw->eos[ch] = 1;
+  _AHI_SetSound(ch, sound, offset, len, ctrl, flags, AHIBase);
 }
 
-void AHI_PlayA(APTR ctrl, struct TagItem *t)
+void AHI_PlayA(APTR ctrl, struct TagItem *tags)
 {
-  int ch = 0;
+  struct TagItem *t;
 
   valid(ctrl);
-  for(; t->ti_Tag != TAG_DONE; t++)
+  for(t = tags; t->ti_Tag != TAG_DONE; t++)
   {
-    if(t->ti_Tag == AHIP_BeginChannel) ch = t->ti_Data;
     if(t->ti_Tag == AHIP_Sound)
     {
-      hw->eos[ch] = 1;
       plays++;
       play_disabled = disabled;
     }
   }
+  _AHI_PlayA(ctrl, tags, AHIBase);
 }
 
-void AHI_SetFreq(UWORD ch, ULONG freq, APTR ctrl, ULONG flags)                  { valid(ctrl); }
-void AHI_SetVol(UWORD ch, Fixed vol, sposition pan, APTR ctrl, ULONG flags)     { valid(ctrl); }
+void AHI_SetFreq(UWORD ch, ULONG freq, APTR ctrl, ULONG flags)
+{
+  valid(ctrl);
+  _AHI_SetFreq(ch, freq, ctrl, flags, AHIBase);
+}
+
+void AHI_SetVol(UWORD ch, Fixed vol, sposition pan, APTR ctrl, ULONG flags)
+{
+  valid(ctrl);
+  _AHI_SetVol(ch, vol, pan, ctrl, flags, AHIBase);
+}
+
+struct TagItem *NextTagItem(struct TagItem **t)
+{
+  return (*t)->ti_Tag != TAG_DONE ? (*t)++ : NULL;
+}
+
+void CallHookPkt(struct Hook *h, APTR object, APTR message)
+{
+  ((void (*)(struct Hook *, APTR, APTR)) h->h_SubEntry)(h, object, message);
+}
+
+/* The driver leaves the mixing to AHI */
+ULONG AHIsub_SetVol()          { return AHIS_UNKNOWN; }
+ULONG AHIsub_SetFreq()         { return AHIS_UNKNOWN; }
+ULONG AHIsub_SetSound()        { return AHIS_UNKNOWN; }
+ULONG AHIsub_LoadSound()       { return AHIS_UNKNOWN; }
+ULONG AHIsub_UnloadSound()     { return AHIS_UNKNOWN; }
 void AHIsub_Disable(APTR ctrl) { valid(ctrl); disabled++; }
 void AHIsub_Enable(APTR ctrl)  { valid(ctrl); disabled--; }
 
@@ -400,6 +450,7 @@ static void setup(void)
   unit->ChannelInfoStruct = AllocVec(
       sizeof(struct AHIEffChannelInfo) + unit->Channels * sizeof(ULONG), 0);
   unit->RecordHook.h_Data = unit->SoundHook.h_Data = unit;
+  unit->SoundHook.h_SubEntry = (HOOKFUNC) SoundFunc;
   unit->Master = &process;
   unit->RecordSignal = 1;
   unit->SampleSignal = 2;
@@ -439,7 +490,22 @@ static void pump(void)
   CHECK(disabled == 0);
 }
 
-/* The mixer: SoundFunc() for every channel that was set or has ended */
+static LONG out[8][PASS * 2];
+
+/* The real mixer, called by the driver */
+static void play(int passes)
+{
+  int i;
+
+  for(i = 0; i < passes; i++)
+  {
+    Mix(NULL, &hw->a, out[i]);
+    pump();
+  }
+}
+
+/* A stand-in for the mixer, for tests that say when a sound ends: SoundFunc()
+   for every channel that was set or has ended */
 static void mix(void)
 {
   struct AHISoundMessage msg;
@@ -778,6 +844,103 @@ static void open_fails(void)
   CHECK(base.ahib_DevUnits[0] == NULL && base.ahib_Library.lib_OpenCnt == 0);
 }
 
+/* Channel 0 as a program with the low-level API uses it */
+static void start(int sound, int frames, ULONG freq)
+{
+  struct AHISampleInfo si = { AHIST_S16S, malloc(frames * 4), frames };
+
+  memset(si.ahisi_Address, 1, frames * 4);
+  AHI_LoadSound(sound, AHIST_SAMPLE, &si, hw);
+  AHI_SetFreq(0, freq, hw, AHISF_IMM);
+  AHI_SetVol(0, 0x10000, 0x8000, hw, AHISF_IMM);
+  AHI_SetSound(0, sound, 0, 0, hw, AHISF_IMM);
+}
+
+static int hook_calls;
+
+static void set_again(struct Hook *h, APTR ctrl, struct AHISoundMessage *m)
+{
+  hook_calls++;
+  AHI_SetSound(m->ahism_Channel, 0, 0, 0, ctrl, AHISF_NONE);
+}
+
+static void empty_loop(void)
+{
+  static const LONG silence[8][PASS * 2];
+  struct Hook hook;
+
+  hook.h_SubEntry = (HOOKFUNC) set_again;
+
+  hw->a.ac.ahiac_SoundFunc = NULL;      /* it loops on its own */
+  start(0, 0, 44100);
+  play(4);
+  CHECK(memcmp(out, silence, sizeof(out)) == 0);
+
+  hw->a.ac.ahiac_SoundFunc = &hook;     /* it is set again every time */
+  play(4);
+  CHECK(memcmp(out, silence, sizeof(out)) == 0);
+  CHECK(hook_calls == 4);
+
+  hw->a.ac.ahiac_SoundFunc = NULL;      /* and the next sound is heard */
+  start(1, 4, 44100);
+  play(1);
+  CHECK(out[0][PASS * 2 - 1] != 0);
+}
+
+/* The sounds last 2^32 and 40000 * 2^16 output samples; with 96000 Hz one
+   step is less than the smallest fraction, 1/65536 */
+static void very_slow(void)
+{
+  static const struct { ULONG mixfreq; int frames; } cases[] =
+  {
+    { 44100, 65536 }, { 44100, 40000 }, { 96000, 65536 }
+  };
+  int i;
+
+  hw->a.ac.ahiac_SoundFunc = NULL;
+  for(i = 0; i < 3; i++)
+  {
+    hw->a.ac.ahiac_MixFreq = cases[i].mixfreq;
+    start(0, cases[i].frames, 1);
+    play(1);
+    CHECK(hw->cd[0].cd_Offset > 0);
+  }
+}
+
+/* No, one and two empty writes between two others, each linked to the last */
+static void empty_write(void)
+{
+  LONG plain[8][PASS * 2];
+  struct Io *q[4];
+  int n, i;
+
+  for(n = 0; n < 3; n++)
+  {
+    for(i = 0; i < n + 2; i++)
+    {
+      q[i] = send(CMD_WRITE, i == 0 || i == n + 1 ? 4 : 0, i ? q[i - 1] : NULL);
+      memset(q[i]->buf, i == 0 ? 1 : 2, sizeof(q[i]->buf));
+    }
+    pump();
+    play(8);
+
+    for(i = 0; i < n + 2; i++)
+    {
+      CHECK(done(q[i], AHIE_OK));
+      CHECK(q[i]->r.ahir_Std.io_Actual == (i == 0 || i == n + 1 ? 16 : 0));
+      CHECK(RemHead(&replied) == &q[i]->r.ahir_Std.io_Message.mn_Node);
+    }
+
+    if(n == 0) memcpy(plain, out, sizeof(out));
+    if(n == 1) CHECK(memcmp(plain, out, sizeof(out)) == 0);     /* no gap */
+  }
+
+  q[0] = run(CMD_WRITE, 0);
+  play(2);
+  CHECK(done(q[0], AHIE_OK));
+  CHECK(empty() && live == 0);
+}
+
 int main(void)
 {
   static const struct { const char *name; void (*func)(void); } tests[] =
@@ -790,7 +953,10 @@ int main(void)
     { "CMD_READ after recording has stopped",   read_after_pause },
     { "two CMD_READs from one buffer",          two_readers },
     { "recording stops after a short CMD_READ", short_read },
-    { "OpenDevice() fails and cleans up",       open_fails }
+    { "OpenDevice() fails and cleans up",       open_fails },
+    { "a sound of length 0 in a loop",          empty_loop },
+    { "a sound played at 1 Hz",                 very_slow },
+    { "CMD_WRITE of length 0",                  empty_write }
   };
   int i, status, rc = 0;
 

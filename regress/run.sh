@@ -14,17 +14,28 @@ trap 'rm -rf "$tmp"' EXIT
 # fake.h replaces these
 mkdir "$tmp/proto" "$tmp/clib" "$tmp/devices"
 for h in config.h clib/alib_protos.h devices/timer.h proto/exec.h proto/dos.h \
-         proto/iffparse.h proto/intuition.h proto/timer.h proto/ahi.h proto/ahi_sub.h
+         proto/iffparse.h proto/intuition.h proto/timer.h proto/utility.h proto/ahi.h \
+         proto/ahi_sub.h
 do
   : > "$tmp/$h"
 done
 
-# The unused functions call things that fake.h doesn't have; the linker drops them.
+# The mixer's table of add routines, without the rest of header.c, and debug.c
+# without output
+{ echo '#include "addroutines.h"'
+  grep '^ADDFUNC\*' "$dev/header.c"
+  sed -n 's/^\(Debug_[A-Za-z]*\)(.*/void \1() {}/p' "$dev/debug.h"
+} > "$tmp/parts.c"
+
+# The unused functions call things that fake.h doesn't have; the linker drops them,
+# but not one that has a jump table.
 gcc -m32 -std=gnu89 -g -O1 -w -fno-strict-aliasing -DWORDS_BIGENDIAN \
     -fsanitize=address,undefined -fno-sanitize-recover=undefined \
-    -ffunction-sections -Wl,--gc-sections \
+    -ffunction-sections -fno-jump-tables -Wl,--gc-sections \
     -I"$tmp" -I"$dev" -I"$here/../Include/C" -idirafter "$ndk" -include "$here/fake.h" \
     "$here/test_devcommands.c" "$dev/devcommands.c" "$dev/misc.c" "$dev/devsupp.c" \
+    "$dev/sound.c" "$dev/mixer.c" "$tmp/parts.c" "$dev/addroutines_hifi.c" \
+    "$dev/addroutines_lofi.c" "$dev/addroutines_32bit.c" "$dev/addroutines_71.c" \
     -o "$tmp/test"
 
 rc=0
