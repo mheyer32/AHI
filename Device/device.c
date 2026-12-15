@@ -858,6 +858,7 @@ FreeHardware ( struct AHIDevUnit *iounit,
     }
     AHI_FreeAudio(iounit->AudioCtrl);
     iounit->AudioCtrl = NULL;
+    iounit->RecordBuffer = NULL;        // It was the driver's
     iounit->IsRecording = FALSE;
     iounit->IsPlaying = FALSE;
     iounit->ValidRecord = FALSE;

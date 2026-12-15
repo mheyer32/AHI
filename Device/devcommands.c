@@ -60,6 +60,9 @@ static void StopCmd(struct AHIRequest *, struct AHIBase *);
 static void StartCmd(struct AHIRequest *, struct AHIBase *);
 static void FlushCmd(struct AHIRequest *, struct AHIBase *);
 
+static ULONG FlushUnit(struct AHIDevUnit *, struct AHIBase *);
+static BOOL HaveHardware(struct AHIDevUnit *, struct AHIBase *);
+
 static void FillReadBuffer(struct AHIRequest *, struct AHIDevUnit *, struct AHIBase *);
 
 static void NewWriter(struct AHIRequest *, struct AHIDevUnit *, struct AHIBase *);
@@ -242,6 +245,15 @@ cleared:
             TermIO(ioreq,AHIBase);
             ioreq = nextreq;
           }
+        }
+        else if(FindNode((struct List *) &iounit->RequestQueue, (struct Node *) ioreq))
+        {
+          // Held back by CMD_STOP: never started, ahir_Link still points
+          // the user's way and must not be followed.
+          Remove((struct Node *) ioreq);
+          ioreq->ahir_Std.io_Actual = 0;
+          ioreq->ahir_Std.io_Error  = IOERR_ABORTED;
+          TermIO(ioreq,AHIBase);
         }
         break;
 
@@ -585,7 +597,6 @@ FlushCmd ( struct AHIRequest *ioreq,
            struct AHIBase *AHIBase )
 {
   struct AHIDevUnit *iounit;
-  struct AHIRequest *ior;
 
   if(AHIBase->ahib_DebugLevel >= AHI_DEBUG_HIGH)
   {
@@ -594,35 +605,75 @@ FlushCmd ( struct AHIRequest *ioreq,
 
   iounit = (struct AHIDevUnit *) ioreq->ahir_Std.io_Unit;
 
-  ioreq->ahir_Std.io_Actual = 0;
-
-  // Abort all current IO-requests
-  while((ior = (struct AHIRequest *) iounit->ReadList.mlh_Head))
-  {
-    _DevAbortIO(ior, AHIBase);
-    ioreq->ahir_Std.io_Actual++;
-  }
-  while((ior = (struct AHIRequest *) iounit->PlayingList.mlh_Head))
-  {
-    _DevAbortIO(ior, AHIBase);
-    ioreq->ahir_Std.io_Actual++;
-  }
-  while((ior = (struct AHIRequest *) iounit->SilentList.mlh_Head))
-  {
-    _DevAbortIO(ior, AHIBase);
-    ioreq->ahir_Std.io_Actual++;
-  }
-  while((ior = (struct AHIRequest *) iounit->WaitingList.mlh_Head))
-  {
-    _DevAbortIO(ior, AHIBase);
-    ioreq->ahir_Std.io_Actual++;
-  }
+  ioreq->ahir_Std.io_Actual = FlushUnit(iounit, AHIBase);
   TermIO(ioreq,AHIBase);
+}
+
+
+/******************************************************************************
+** FlushUnit ******************************************************************
+******************************************************************************/
+
+// Aborts every request of the unit and returns the number of AbortIO()
+// calls. Does not reply to the caller's request.
+
+static ULONG
+FlushUnit ( struct AHIDevUnit *iounit,
+            struct AHIBase *AHIBase )
+{
+  struct MinList *lists[] =
+  {
+    &iounit->ReadList, &iounit->PlayingList, &iounit->SilentList,
+    &iounit->WaitingList, &iounit->RequestQueue, NULL
+  };
+  struct MinList **list;
+  ULONG count = 0;
+
+  // The lists may only be read with the lock held (see device.h);
+  // _DevAbortIO() nests it.
+  AHIObtainSemaphore(&iounit->Lock);
+
+  for(list = lists; *list != NULL; list++)
+  {
+    while((*list)->mlh_Head->mln_Succ)
+    {
+      _DevAbortIO((struct AHIRequest *) (*list)->mlh_Head, AHIBase);
+      count++;
+    }
+  }
+
+  AHIReleaseSemaphore(&iounit->Lock);
+
+  return count;
 }
 
 
 
 /* All the following functions are called within the unit process context */
+
+
+/******************************************************************************
+** HaveHardware ***************************************************************
+******************************************************************************/
+
+// Allocates the hardware if we don't have it; CMD_RESET may have failed to get
+// it back. The lock keeps AbortIO() away from a half-initialized AudioCtrl.
+
+static BOOL
+HaveHardware ( struct AHIDevUnit *iounit,
+               struct AHIBase *AHIBase )
+{
+  AHIObtainSemaphore(&iounit->Lock);
+
+  if(iounit->AudioCtrl == NULL && ! AllocHardware(iounit, AHIBase))
+  {
+    FreeHardware(iounit, AHIBase);
+  }
+
+  AHIReleaseSemaphore(&iounit->Lock);
+
+  return iounit->AudioCtrl != NULL;
+}
 
 
 /******************************************************************************
@@ -672,6 +723,8 @@ ResetCmd ( struct AHIRequest *ioreq,
            struct AHIBase *AHIBase )
 {
   struct AHIDevUnit *iounit;
+  UWORD channels;
+  int i;
 
   if(AHIBase->ahib_DebugLevel >= AHI_DEBUG_HIGH)
   {
@@ -680,13 +733,33 @@ ResetCmd ( struct AHIRequest *ioreq,
 
   iounit = (struct AHIDevUnit *) ioreq->ahir_Std.io_Unit;
 
-  // Remove all requests (beware, invalid IORequest to FlushCmd!)
-  FlushCmd(ioreq, AHIBase);
+  // Remove all requests while the old hardware still can unload their sounds
+  FlushUnit(iounit, AHIBase);
 
-  // Reset the hardware
-  ReadConfig(iounit, AHIBase);
+  // The hardware must be gone before the configuration changes: its
+  // interrupts use iounit->Channels and the Voices.
   FreeHardware(iounit, AHIBase);
-  AllocHardware(iounit, AHIBase);
+
+  // Aborted channels wait for a SoundFunc() that will never come now
+  for(i = 0; i < iounit->Channels; i++)
+  {
+    iounit->Voices[i].PlayingRequest = NULL;
+    iounit->Voices[i].NextRequest    = NULL;
+    iounit->Voices[i].QueuedRequest  = NULL;
+    iounit->Voices[i].QueuedOffset   = FREE;
+  }
+
+  // Voices and ChannelInfoStruct keep their size from OpenDevice(), so
+  // a new channel count is used first when the unit is opened again.
+  channels = iounit->Channels;
+  ReadConfig(iounit, AHIBase);
+  iounit->Channels = channels;
+
+  if( ! HaveHardware(iounit, AHIBase))
+  {
+    ioreq->ahir_Std.io_Error = AHIE_UNKNOWN;
+  }
+
   TermIO(ioreq,AHIBase);
 }
 
@@ -761,7 +834,11 @@ ReadCmd ( struct AHIRequest *ioreq,
   /* Start recording if neccessary */
   if( ! iounit->IsRecording)
   {
-    if( (! iounit->FullDuplex) && iounit->IsPlaying)
+    if( ! HaveHardware(iounit, AHIBase))
+    {
+      error = AHIE_UNKNOWN;
+    }
+    else if( (! iounit->FullDuplex) && iounit->IsPlaying)
     {
       error = AHIE_HALFDUPLEX;   // FIXIT!
     }
@@ -773,6 +850,7 @@ ReadCmd ( struct AHIRequest *ioreq,
     if( ! error)
     {
       iounit->IsRecording = TRUE;
+      iounit->RecordOffDelay = 2;
     }
   }
 
@@ -882,7 +960,11 @@ WriteCmd ( struct AHIRequest *ioreq,
   /* Start playback if neccessary */
   if( ! iounit->IsPlaying)
   {
-    if( (! iounit->FullDuplex) && iounit->IsRecording)
+    if( ! HaveHardware(iounit, AHIBase))
+    {
+      error = AHIE_UNKNOWN;
+    }
+    else if( (! iounit->FullDuplex) && iounit->IsRecording)
     {
       error = AHIE_HALFDUPLEX;   // FIXIT!
     }
@@ -973,8 +1055,6 @@ StartCmd ( struct AHIRequest *ioreq,
            struct AHIBase *AHIBase )
 {
   struct AHIDevUnit *iounit;
-  struct AHIPrivAudioCtrl *audioctrl;
-  struct Library *AHIsubBase;
 
   if(AHIBase->ahib_DebugLevel >= AHI_DEBUG_HIGH)
   {
@@ -982,7 +1062,6 @@ StartCmd ( struct AHIRequest *ioreq,
   }
 
   iounit = (struct AHIDevUnit *) ioreq->ahir_Std.io_Unit;
-  audioctrl = (struct AHIPrivAudioCtrl *) iounit->AudioCtrl;
 
   AHIObtainSemaphore(&iounit->Lock);
 
@@ -990,32 +1069,40 @@ StartCmd ( struct AHIRequest *ioreq,
   {
     iounit->StopCnt--;
 
-    if((AHIsubBase = audioctrl->ahiac_SubLib))
+    if(iounit->StopCnt == 0)
     {
-      if(iounit->StopCnt == 0)
-      {
-        struct AHIRequest* ior;
-        LONG               old_pri;
+      struct AHIRequest* ior;
+      struct Library*    AHIsubBase = NULL;
+      LONG               old_pri    = 0;
 
-        // Boost us some, so we don't spend too much time in 
+      // Without hardware WriteCmd() still has to reply to the queued requests
+
+      if(HaveHardware(iounit, AHIBase))
+      {
+        AHIsubBase = ((struct AHIPrivAudioCtrl *) iounit->AudioCtrl)->ahiac_SubLib;
+
+        // Boost us some, so we don't spend too much time in
         // audio disabled state (we could miss an interrupt!)
         // and disable audio interrupts.
 
         old_pri = SetTaskPri( FindTask( NULL ), 127 );
-        AHIsub_Disable((struct AHIAudioCtrlDrv *) audioctrl);
+        AHIsub_Disable((struct AHIAudioCtrlDrv *) iounit->AudioCtrl);
+      }
 //Disable();
 
-        // Now "start" all sounds (they won't really start until 
-        // the audio interrupts are enabled).
+      // Now "start" all sounds (they won't really start until
+      // the audio interrupts are enabled).
 
-        while((ior = (struct AHIRequest *) RemHead(
-            (struct List *) &iounit->RequestQueue)))
-        {
-          WriteCmd(ior, AHIBase);
-        }
+      while((ior = (struct AHIRequest *) RemHead(
+          (struct List *) &iounit->RequestQueue)))
+      {
+        WriteCmd(ior, AHIBase);
+      }
 
 //Enable();
-        AHIsub_Enable((struct AHIAudioCtrlDrv *) audioctrl);
+      if(AHIsubBase != NULL)
+      {
+        AHIsub_Enable((struct AHIAudioCtrlDrv *) iounit->AudioCtrl);
         SetTaskPri( FindTask( NULL ), old_pri );
       }
     }
@@ -1043,13 +1130,15 @@ void
 FeedReaders ( struct AHIDevUnit *iounit,
               struct AHIBase *AHIBase )
 {
-  struct AHIRequest *ioreq;
+  struct AHIRequest *ioreq, *next;
 
   AHIObtainSemaphore(&iounit->Lock);
 
+  // FillReadBuffer() may reply to the request, so get the next one first
+
   for(ioreq = (struct AHIRequest *)iounit->ReadList.mlh_Head;
-      ioreq->ahir_Std.io_Message.mn_Node.ln_Succ;
-      ioreq = (struct AHIRequest *)ioreq->ahir_Std.io_Message.mn_Node.ln_Succ)
+      (next = (struct AHIRequest *)ioreq->ahir_Std.io_Message.mn_Node.ln_Succ);
+      ioreq = next)
   {
     FillReadBuffer(ioreq, iounit, AHIBase);
   }
@@ -1058,10 +1147,11 @@ FeedReaders ( struct AHIDevUnit *iounit,
 
   if( ! iounit->ReadList.mlh_Head->mln_Succ )
   {
-    if(--iounit->RecordOffDelay == 0)
+    if(iounit->IsRecording && --iounit->RecordOffDelay == 0)
     { static const Tag tags[] = { AHIC_Record,FALSE,TAG_DONE };
       AHI_ControlAudioA(iounit->AudioCtrl, (struct TagItem *)tags);
       iounit->IsRecording = FALSE;
+      iounit->RecordBuffer = NULL;      // The driver may have freed it
     }
   }
   else
@@ -1089,7 +1179,7 @@ FillReadBuffer ( struct AHIRequest *ioreq,
   APTR  oldaddress;
   BOOL  remove;
 
-  if(iounit->ValidRecord) // Make sure we have a valid source buffer
+  if(iounit->ValidRecord && iounit->RecordBuffer) // Make sure we have a valid source buffer
   {
     oldaddress = ioreq->ahir_Std.io_Data;
 
@@ -1622,6 +1712,11 @@ static void UpdateMasterVolume( struct AHIDevUnit *iounit,
   struct AHIRequest* ioreq1;
   struct AHIRequest* ioreq2;
   struct Library*    AHIsubBase;
+
+  if(iounit->AudioCtrl == NULL) // After a failed CMD_RESET
+  {
+    return;
+  }
 
   AHIsubBase = ((struct AHIPrivAudioCtrl *) iounit->AudioCtrl)->ahiac_SubLib;
 
