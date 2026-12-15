@@ -35,7 +35,7 @@ static const LONG frequency[] =
 {
   5513,
   6615,
-  8000,     // u- and A-Law
+  8000,     // µ- and A-Law
   9600,     // DAT/5
   11025,    // CD/4
   12000,    // DAT/4

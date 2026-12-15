@@ -28,7 +28,7 @@ PROCGW( static, void,  slaveentry, SlaveEntry );
 
 static const LONG frequencies[] =
 {
-  8000,     // u- and A-Law (telephone)
+  8000,     // µ- and A-Law (telephone)
   11025,    // CD/4
   22050,    // CD/2
   44100,    // CD

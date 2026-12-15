@@ -216,7 +216,7 @@ DMABUFFSAMPLES	EQU	512	; 8 of these will be allocated!
 RECORDSAMPLES	EQU	1024
 
 EXTRASAMPLES	EQU	4
-EXTRABUFFSIZE	EQU	EXTRASAMPLES*8	; 4 samples of max size ( 2x32 bit: hifi stereo )
+EXTRABUFFSIZE	EQU	EXTRASAMPLES*8	; 4 samples of max size ( 2×32 bit: hifi stereo )
 
 * paula.audio extra tags
 AHIDB_Paula14Bit	EQU	AHIDB_UserBase+0	* Boolean
@@ -752,19 +752,19 @@ GetVarInt:
 *       1) Use mixing routines with timing:
 *           You will need to be able to play any number of samples from
 *           about 80 up to 65535 with low overhead.
-*           * Update AudioCtrl->ahiac_MixFreq to nearest value that your
+*           · Update AudioCtrl->ahiac_MixFreq to nearest value that your
 *             hardware supports.
-*           * Return AHISF_MIXING|AHISF_TIMING.
+*           · Return AHISF_MIXING|AHISF_TIMING.
 *
 *       2) Use mixing routines without timing:
 *           If the hardware can't play samples with any length, use this
 *           alternative and provide timing yourself. The buffer must
 *           take less than about 20 ms to play, preferable less than 10!
-*           * Update AudioCtrl->ahiac_MixFreq to nearest value that your
+*           · Update AudioCtrl->ahiac_MixFreq to nearest value that your
 *             hardware supports.
-*           * Store the number of samples to mix each pass in
+*           · Store the number of samples to mix each pass in
 *             AudioCtrl->ahiac_BuffSamples.
-*           * Return AHISF_MIXING
+*           · Return AHISF_MIXING
 *           Alternatively, you can use the first method and call the
 *           mixing hook several times in a row to fill up a buffer.
 *           In that case, AHIsub_GetAttr(AHIDB_MaxPlaySamples) should
@@ -1595,7 +1595,7 @@ freqlist:
 	dc.l	5513					; CD/8
 	dc.l	6000					; DAT/8
 	dc.l	7350					; CD/6
-	dc.l	8000					; u- and A-Law, DAT/6
+	dc.l	8000					; µ- and A-Law, DAT/6
 	dc.l	9600					; DAT/5
 	dc.l	11025					; CD/4
 	dc.l	12000					; DAT/4
@@ -2331,7 +2331,7 @@ AHIsub_Start:
 
 	move.l	ahiac_MixFreq(a2),d0
 	bsr.w	calcperiod
-	lsr.w	#1,d1				;Period/2 => Frequency*2
+	lsr.w	#1,d1				;Period/2 => Frequency·2
 	move.w	d1,AUD2PER(a4)
 	move.w	d1,AUD3PER(a4)
 	move.w	p_MonitorVolume(a3),d0
@@ -2559,7 +2559,7 @@ init14bitM:
 	and.b	#~3,d0				;make it a multiple of 4
 	move.l	d0,d2				;d2 = channel size
 
-	lsl.l	#2,d0				;Double buffer + 2x8 bit
+	lsl.l	#2,d0				;Double buffer + 2×8 bit
 	move.l	#MEMF_CHIP|MEMF_PUBLIC|MEMF_CLEAR,d1
 	call	AllocVec
 	move.l	d0,p_DMAbuffer(a3)
@@ -2626,7 +2626,7 @@ init14bitS:
 	and.b	#~3,d0				;make it a multiple of 4
 	move.l	d0,d2				;d2 = channel size
 
-	lsl.l	#3,d0				;Double buffer + 2x8 bit + Stereo
+	lsl.l	#3,d0				;Double buffer + 2×8 bit + Stereo
 	move.l	#MEMF_CHIP|MEMF_PUBLIC|MEMF_CLEAR,d1
 	call	AllocVec
 	move.l	d0,p_DMAbuffer(a3)
@@ -2925,7 +2925,7 @@ AHIsub_Stop:
 *               "Martin 'Leviticus' Blom"
 *
 *           AHIDB_Copyright - Return pointer to copyright notice, including
-*               the copyright character, $A9: "$A9 1996 Martin Blom" or "Public Domain"
+*               the '©' character: "© 1996 Martin Blom" or "Public Domain"
 *
 *           AHIDB_Version - Return pointer version string, normal Amiga
 *               format: "paula 1.5 (18.2.96)\r\n"
@@ -5745,7 +5745,7 @@ DMA_HandleInt:
 	lsr.l	#1,d3				; # of words, round to lower
 	move.w	d3,ch_DMALength(a5)
 
-	move.l	d2,d3				;Convert 2log scale...
+	move.l	d2,d3				;Convert ²log scale...
 	moveq	#0,d2
 	bset	d3,d2				;...to linear
 
