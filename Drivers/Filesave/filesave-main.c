@@ -35,7 +35,7 @@ static const LONG frequency[] =
 {
   5513,
   6615,
-  8000,     // µ- and A-Law
+  8000,     // u- and A-Law
   9600,     // DAT/5
   11025,    // CD/4
   12000,    // DAT/4
@@ -319,6 +319,7 @@ ULONG _AHIsub_Start(
 
       Forbid();
 
+      SetSignal(0,1L<<dd->fs_MasterSignal);   // From a slave that ended by itself
       dd->fs_SlaveTask = CreateNewProc( proctags );
       
       if( dd->fs_SlaveTask != NULL )
@@ -375,6 +376,7 @@ ULONG _AHIsub_Start(
 
       Forbid();
 
+      SetSignal(0,1L<<dd->fs_RecMasterSignal); // From a slave that ended by itself
       dd->fs_RecSlaveTask = CreateNewProc( proctags );
 	
       if( dd->fs_RecSlaveTask != NULL )
@@ -440,6 +442,7 @@ void _AHIsub_Stop(
 
   if(Flags & AHISF_PLAY)
   {
+    Forbid();                         // He may end by himself
     if(dd->fs_SlaveTask)
     {
       if(dd->fs_SlaveSignal != -1)
@@ -448,6 +451,7 @@ void _AHIsub_Stop(
       }
       Wait(1L<<dd->fs_MasterSignal);  // Wait for slave to die
     }
+    Permit();
     FreeVec(dd->fs_MixBuffer);
     dd->fs_MixBuffer = NULL;
     FreeVec(dd->fs_SaveBuffer);
@@ -458,6 +462,7 @@ void _AHIsub_Stop(
 
   if(Flags & AHISF_RECORD)
   {
+    Forbid();                         // He may end by himself
     if(dd->fs_RecSlaveTask)
     {
       if(dd->fs_RecSlaveSignal != -1)
@@ -466,6 +471,7 @@ void _AHIsub_Stop(
       }
       Wait(1L<<dd->fs_RecMasterSignal);  // Wait for slave to die
     }
+    Permit();
     FreeVec(dd->fs_RecBuffer);
     dd->fs_RecBuffer = NULL;
   }

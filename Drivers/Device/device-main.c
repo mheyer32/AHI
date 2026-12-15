@@ -28,7 +28,7 @@ PROCGW( static, void,  slaveentry, SlaveEntry );
 
 static const LONG frequencies[] =
 {
-  8000,     // µ- and A-Law (telephone)
+  8000,     // u- and A-Law (telephone)
   11025,    // CD/4
   22050,    // CD/2
   44100,    // CD
@@ -172,6 +172,7 @@ _AHIsub_Start( ULONG                   flags,
     
     Forbid();
 
+    SetSignal( 0, 1L << dd->mastersignal );  // From a slave that ended by itself
     dd->slavetask = CreateNewProc( proctags );
 
     if( dd->slavetask != NULL )
@@ -233,6 +234,8 @@ _AHIsub_Stop( ULONG                   flags,
 
   if( flags & AHISF_PLAY )
   {
+    Forbid();                                    // He may end by himself
+
     if( dd->slavetask != NULL )
     {
       if( dd->slavesignal != -1 )
@@ -243,6 +246,8 @@ _AHIsub_Stop( ULONG                   flags,
 
       Wait( 1L << dd->mastersignal );            // Wait for slave to die
     }
+
+    Permit();
 
     FreeVec( dd->mixbuffers[ 0 ] );
     FreeVec( dd->mixbuffers[ 1 ] );
