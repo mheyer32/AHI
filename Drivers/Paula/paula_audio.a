@@ -1710,7 +1710,7 @@ _CreateTable	movem.l	a2/d2-d7,-(sp)
 
 		move.l	a2,a1			; count the number of steps
 		moveq	#128-1,d0		; in the negative range
-		moveq	#$40,d5			; was: 0, but this allows some LO steps below -128 HI
+		moveq	#0,d5			; more steps than there are would read below the array
 .countnegative	move.b	-(a1),d1
 		ext.w	d1
 		ext.l	d1
