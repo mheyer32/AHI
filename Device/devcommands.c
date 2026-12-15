@@ -1356,7 +1356,8 @@ NewWriter ( struct AHIRequest *ioreq,
 
             // OOPS! It's finished! Undo...
             Remove((struct Node *) ioreq);
-            
+            otherioreq->ahir_Link = NULL;       // or RemPlayers() moves it
+
             // Start sound as if it wasn't delayed (see below);
             AddWriter(ioreq, iounit, AHIBase);
           }
@@ -1481,10 +1482,16 @@ AddWriter ( struct AHIRequest *ioreq,
 
       RemTail((struct List *) &iounit->PlayingList);
       channel = GetExtras(ioreq2)->Channel;
-      GetExtras(ioreq2)->Channel = NOCHANNEL;
       Enqueue((struct List *) &iounit->SilentList,(struct Node *) ioreq2);
       Enqueue((struct List *) &iounit->PlayingList,(struct Node *) ioreq);
+      UpdateMasterVolume( iounit, AHIBase );
       PlayRequest(channel, ioreq, iounit, AHIBase);
+
+      // The requests linked to it have lost the channel, too
+      for(; ioreq2 != NULL; ioreq2 = ioreq2->ahir_Link)
+      {
+        GetExtras(ioreq2)->Channel = NOCHANNEL;
+      }
     }
     else
     {
@@ -1675,19 +1682,42 @@ void
 UpdateSilentPlayers ( struct AHIDevUnit *iounit,
                       struct AHIBase *AHIBase )
 {
-  struct AHIRequest *ioreq;
+  struct AHIRequest *ioreq, *silent;
 
-  for(ioreq = (struct AHIRequest *)iounit->SilentList.mlh_Head;
-      ioreq->ahir_Std.io_Message.mn_Node.ln_Succ;
-      ioreq = (struct AHIRequest *)ioreq->ahir_Std.io_Message.mn_Node.ln_Succ)
-
+  for(silent = (struct AHIRequest *)iounit->SilentList.mlh_Head;
+      silent->ahir_Std.io_Message.mn_Node.ln_Succ;
+      silent = (struct AHIRequest *)silent->ahir_Std.io_Message.mn_Node.ln_Succ)
   {
-    // Update io_Actual
-    ioreq->ahir_Std.io_Actual += ((ioreq->ahir_Frequency << 14) / PLAYERFREQ) >> 14;
+    // One call is worth this many samples, in 1/PLAYERFREQ
+    ULONG rest = silent->ahir_Frequency;
 
-    // Check if the whole sample has been "played"
-    if(ioreq->ahir_Std.io_Actual >= ioreq->ahir_Std.io_Length)
+    // What a finished request doesn't need goes to the one linked to it;
+    // RemPlayers() finds them all.
+    for(ioreq = silent; ioreq != NULL; ioreq = ioreq->ahir_Link)
     {
+      // Update io_Actual
+      rest += GetExtras(ioreq)->Rest;
+      ioreq->ahir_Std.io_Actual += rest / PLAYERFREQ;
+      GetExtras(ioreq)->Rest = rest % PLAYERFREQ;
+
+      // Check if the whole sample has been "played"
+      if(ioreq->ahir_Std.io_Actual < ioreq->ahir_Std.io_Length)
+      {
+        break;
+      }
+
+      rest = (ioreq->ahir_Std.io_Actual - ioreq->ahir_Std.io_Length) * PLAYERFREQ
+             + GetExtras(ioreq)->Rest;
+      ioreq->ahir_Std.io_Actual = ioreq->ahir_Std.io_Length;
+      GetExtras(ioreq)->Rest = 0;
+
+      // shortcut: less than one call is lost where the frequency changes
+      if(ioreq->ahir_Link != NULL
+         && ioreq->ahir_Link->ahir_Frequency != ioreq->ahir_Frequency)
+      {
+        rest = 0;
+      }
+
       // Mark request as finished
       ioreq->ahir_Std.io_Command = AHICMD_WRITTEN;
 

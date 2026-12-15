@@ -74,7 +74,7 @@ struct NSDeviceQueryResult
 
 #define AHI_PRI         50      /* Priority for the device process */
 
-#define PLAYERFREQ      100     /* How often the PlayerFunc is called */
+#define PLAYERFREQ      50      /* How often the PlayerFunc is called (AHI's default) */
 
 #define AHICMD_END      CMD_NONSTD
 
@@ -89,6 +89,7 @@ struct Extras
         UWORD   Channel;
         UWORD   Sound;
         Fixed   VolumeScale;
+        ULONG   Rest;           /* Fraction of a sample, in 1/PLAYERFREQ */
 };
 
 

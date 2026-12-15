@@ -1,5 +1,6 @@
 /* CMD_FLUSH, CMD_RESET, AbortIO(), CMD_STOP/CMD_START and CMD_READ on one unit,
-   OpenDevice() when something is missing, and sounds that could stop the mixer.
+   OpenDevice() when something is missing, sounds that could stop the mixer, and
+   more CMD_WRITEs than channels.
 
    The real device.c, devcommands.c, misc.c, devsupp.c, sound.c and mixer.c run
    on the host. Here are the stand-ins for exec, dos, iffparse, the rest of AHI
@@ -449,7 +450,7 @@ static void setup(void)
   for(i = 0; i < unit->Channels; i++) unit->Voices[i].QueuedOffset = FREE;
   unit->ChannelInfoStruct = AllocVec(
       sizeof(struct AHIEffChannelInfo) + unit->Channels * sizeof(ULONG), 0);
-  unit->RecordHook.h_Data = unit->SoundHook.h_Data = unit;
+  unit->PlayerHook.h_Data = unit->RecordHook.h_Data = unit->SoundHook.h_Data = unit;
   unit->SoundHook.h_SubEntry = (HOOKFUNC) SoundFunc;
   unit->Master = &process;
   unit->RecordSignal = 1;
@@ -941,6 +942,143 @@ static void empty_write(void)
   CHECK(empty() && live == 0);
 }
 
+/* Two writes that take both channels */
+static void busy(void)
+{
+  a = run(CMD_WRITE, 4);
+  b = run(CMD_WRITE, 4);
+  mix();
+  pump();
+}
+
+/* The driver calls PlayerFunc() 50 times a second */
+static void tick(void)
+{
+  PlayerFunc(&unit->PlayerHook, (struct AHIAudioCtrl *) hw, NULL);
+}
+
+static int ticks(struct Io *q)
+{
+  int n;
+
+  for(n = 0; !q->replies && n < 999; n++)
+  {
+    tick();
+    pump();
+  }
+  return n;
+}
+
+static struct Io *write_at(ULONG freq, int frames, struct Io *link)
+{
+  struct Io *q = send(CMD_WRITE, frames, link);
+
+  q->r.ahir_Frequency = freq;
+  pump();
+  return q;
+}
+
+static void no_channel(void)
+{
+  static const struct { ULONG freq; int frames, ticks; } cases[] =
+  {
+    { 44100, 44100, 50 }, { 8363, 8363, 50 }, { 49, 49, 50 },
+    { 44100, 1, 1 }, { 44100, 0, 1 }
+  };
+  struct Io *q[100];
+  int i;
+
+  busy();
+  for(i = 0; i < 5; i++)
+  {
+    q[0] = write_at(cases[i].freq, cases[i].frames, NULL);
+    CHECK(ticks(q[0]) == cases[i].ticks);
+    CHECK(done(q[0], AHIE_OK));
+    CHECK(q[0]->r.ahir_Std.io_Actual == cases[i].frames * 4);
+  }
+
+  /* Linked writes of half a tick take half a tick each */
+  NewList(&replied);
+  for(i = 0; i < 100; i++) q[i] = write_at(44100, 441, i ? q[i - 1] : NULL);
+  CHECK(ticks(q[99]) == 50);
+  for(i = 0; i < 100; i++)
+  {
+    CHECK(done(q[i], AHIE_OK));
+    CHECK(RemHead(&replied) == &q[i]->r.ahir_Std.io_Message.mn_Node);
+  }
+
+  /* Half a tick and a whole one */
+  q[0] = write_at(44100, 441, NULL);
+  q[1] = write_at(22050, 441, q[0]);
+  CHECK(ticks(q[1]) == 2);
+
+  /* Two ticks before the unit process runs */
+  q[0] = write_at(44100, 441, NULL);
+  q[1] = write_at(44100, 882, q[0]);
+  q[2] = write_at(44100, 882, q[1]);
+  tick();
+  tick();
+  pump();
+  CHECK(done(q[0], AHIE_OK) && done(q[1], AHIE_OK));
+  CHECK(ticks(q[2]) == 1);
+  CHECK(plays == 2);
+}
+
+static void link_to_ended(void)
+{
+  struct Io *other, *q;
+  ULONG ended;
+
+  /* The sound ends while the unit process handles requests, and another write
+     takes the channel */
+  busy();
+  hw->eos[0] = 1;
+  mix();
+  ended = signals;
+  signals = 0;
+  other = send(CMD_WRITE, 4, NULL);
+  q = send(CMD_WRITE, 4, a);
+  pump();
+  signals = ended;
+  pump();
+  CHECK(done(a, AHIE_OK));
+  CHECK(plays == 3);
+
+  mix();
+  sound_ends(0);
+  CHECK(done(other, AHIE_OK));
+  CHECK(plays == 4);
+
+  mix();
+  sound_ends(0);
+  CHECK(done(q, AHIE_OK));
+}
+
+static void take_channel(void)
+{
+  struct Io *q;
+  struct AHIRequest *req;
+
+  base.ahib_ScaleMode = AHI_SCALE_DYNAMIC_SAFE;
+  busy();
+  c = send(CMD_WRITE, 4, b);
+  q = send(CMD_WRITE, 4, NULL);
+  req = &q->r;
+  a->r.ahir_Private[1] = b->r.ahir_Private[1] = req->ahir_Private[1] = 1;
+  req->ahir_Std.io_Message.mn_Node.ln_Pri = 1;
+  pump();
+
+  CHECK(plays == 3);                    /* a, b, and q instead of b */
+  CHECK(GetExtras(req)->VolumeScale == 0x8000);
+
+  mix();
+  pump();
+  _DevAbortIO(&c->r, AHIBase);          /* it has nothing to do with q */
+  CHECK(done(c, IOERR_ABORTED));
+  sound_ends(1);
+  CHECK(done(q, AHIE_OK));
+}
+
 int main(void)
 {
   static const struct { const char *name; void (*func)(void); } tests[] =
@@ -956,7 +1094,10 @@ int main(void)
     { "OpenDevice() fails and cleans up",       open_fails },
     { "a sound of length 0 in a loop",          empty_loop },
     { "a sound played at 1 Hz",                 very_slow },
-    { "CMD_WRITE of length 0",                  empty_write }
+    { "CMD_WRITE of length 0",                  empty_write },
+    { "writes without a channel",               no_channel },
+    { "CMD_WRITE linked to a sound that has just ended", link_to_ended },
+    { "a write takes the channel of another",   take_channel }
   };
   int i, status, rc = 0;
 
