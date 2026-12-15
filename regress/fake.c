@@ -64,10 +64,12 @@ struct Node *RemTail(struct List *l)
 
 int got(void)                          { return left < 0 || left-- > 0; }
 
-/* Nobody has a gigabyte */
+/* Nobody has a gigabyte. The sanitizer fills what malloc() returns. */
 APTR AllocVec(ULONG size, ULONG flags)
 {
-  return size < 1 << 30 && got() ? live++, calloc(1, size) : NULL;
+  if(size >= 1 << 30 || !got()) return NULL;
+  live++;
+  return flags & MEMF_CLEAR ? calloc(1, size) : malloc(size);
 }
 
 void FreeVec(APTR p)                   { if(p) live--; free(p); }

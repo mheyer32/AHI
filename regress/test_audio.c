@@ -551,6 +551,7 @@ static void last_sample(void)
 
   /* Frames 99 to 50 */
   _AHI_SetSound(0, 0, 99, -50, ctrl, AHISF_IMM, AHIBase);
+  CHECK(cd->cd_Offset == ((Fixed64) 100 << 32) - 1 && cd->cd_Samples == 50);
   set_sound(AHI_NOSOUND, AHISF_NONE);
   play(1);
   CHECK(cd->cd_StartPointL == 101 && cd->cd_StartPointR == 102);

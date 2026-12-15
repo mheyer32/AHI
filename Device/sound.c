@@ -508,8 +508,7 @@ _AHI_SetSound ( UWORD                    channel,
     {
       cd->cd_NextType         |= AHIST_BW;
       cd->cd_NextLastOffset    = (Fixed64) ( offset + length + 1 ) << 32;
-//      cd->cd_NextOffset       |= 0xffffffffLL;
-      *(ULONG*) ((char*) (&cd->cd_NextOffset)+4) = 0xffffffffUL;
+      cd->cd_NextOffset       |= 0xffffffffLL;
     }
     else
     {

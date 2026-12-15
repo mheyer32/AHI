@@ -103,7 +103,7 @@ struct Message *GetMsg(struct MsgPort *p)
 
 struct MsgPort *CreateMsgPort(void)
 {
-  struct MsgPort *p = AllocVec(sizeof(struct MsgPort), 0);
+  struct MsgPort *p = AllocVec(sizeof(struct MsgPort), MEMF_CLEAR);
 
   if(p) NewList(&p->mp_MsgList);
   return p;
@@ -155,11 +155,20 @@ static void started(struct Message *m)
 void ReplyMsg(struct Message *m)
 {
   struct Io *q = (struct Io *) m;
+  int i;
 
   if(m->mn_ReplyPort)
   {
     started(m);
     return;
+  }
+
+  /* The program may free it or send it again */
+  CHECK(q->r.ahir_Std.io_Command != AHICMD_WRITTEN);
+  for(i = 0; i < unit->Channels; i++)
+  {
+    struct Voice *v = &unit->Voices[i];
+    CHECK(v->PlayingRequest != &q->r && v->NextRequest != &q->r && v->QueuedRequest != &q->r);
   }
 
   q->replies++;
@@ -398,7 +407,7 @@ void setup(void)
   prefs.ahiup_Channels  = 2;
   NewList(&replied);
 
-  unit = AllocVec(sizeof(struct AHIDevUnit), 0);
+  unit = AllocVec(sizeof(struct AHIDevUnit), MEMF_CLEAR);
   NewList(&unit->Unit.unit_MsgPort.mp_MsgList);
   AHIInitSemaphore(&unit->Lock);
   NewList((struct List *) &unit->ReadList);
@@ -407,10 +416,10 @@ void setup(void)
   NewList((struct List *) &unit->WaitingList);
   NewList((struct List *) &unit->RequestQueue);
   ReadConfig(unit, AHIBase);
-  unit->Voices = AllocVec(unit->Channels * sizeof(struct Voice), 0);
+  unit->Voices = AllocVec(unit->Channels * sizeof(struct Voice), MEMF_CLEAR);
   for(i = 0; i < unit->Channels; i++) unit->Voices[i].QueuedOffset = FREE;
   unit->ChannelInfoStruct = AllocVec(
-      sizeof(struct AHIEffChannelInfo) + unit->Channels * sizeof(ULONG), 0);
+      sizeof(struct AHIEffChannelInfo) + unit->Channels * sizeof(ULONG), MEMF_CLEAR);
   unit->PlayerHook.h_Data = unit->RecordHook.h_Data = unit->SoundHook.h_Data = unit;
   unit->SoundHook.h_SubEntry = (HOOKFUNC) SoundFunc;
   unit->Master = &process;

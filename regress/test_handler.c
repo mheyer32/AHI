@@ -81,10 +81,10 @@ APTR AllocDosObjectTags(ULONG type, ULONG tag) { return AllocVec(sizeof(struct R
 void FreeDosObject(ULONG type, APTR p) { FreeVec(p); }
 void FreeArgs(APTR p)                  { FreeVec(p); }
 
-struct MsgPort *CreateMsgPort(void)    { return calloc(1, sizeof(struct MsgPort)); }
-void DeleteMsgPort(APTR p)             { free(p); }
-struct IORequest *CreateIORequest(struct MsgPort *port, ULONG size) { return calloc(1, size); }
-void DeleteIORequest(APTR p)           { free(p); }
+struct MsgPort *CreateMsgPort(void)    { return AllocVec(sizeof(struct MsgPort), MEMF_CLEAR); }
+void DeleteMsgPort(APTR p)             { FreeVec(p); }
+struct IORequest *CreateIORequest(struct MsgPort *port, ULONG size) { return AllocVec(size, MEMF_CLEAR); }
+void DeleteIORequest(APTR p)           { FreeVec(p); }
 
 /*** The device. Its requests end at once. ************************************/
 
@@ -271,7 +271,7 @@ static void no_memory(void)
 {
   int i;
 
-  for(i = 0; i < 24; i++)
+  for(i = 0; i < 28; i++)
   {
     left = i / 2;
     copy("AUDIO:B/16/C/2/BUF/64", i & 1 ? ACTION_WRITE : ACTION_READ, 100, 3);

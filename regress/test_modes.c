@@ -225,9 +225,9 @@ struct Library *OpenLibrary(const char *name, ULONG version)
 }
 
 void CloseLibrary()                            { }
-struct MsgPort *CreateMsgPort(void)            { return AllocVec(sizeof(struct MsgPort), 0); }
+struct MsgPort *CreateMsgPort(void)            { return AllocVec(sizeof(struct MsgPort), MEMF_CLEAR); }
 void DeleteMsgPort(APTR p)                     { FreeVec(p); }
-APTR CreateIORequest(APTR port, ULONG size)    { return AllocVec(size, 0); }
+APTR CreateIORequest(APTR port, ULONG size)    { return AllocVec(size, MEMF_CLEAR); }
 void DeleteIORequest(APTR p)                   { FreeVec(p); }
 
 /*** AHI **********************************************************************/
