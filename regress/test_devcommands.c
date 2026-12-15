@@ -1143,6 +1143,39 @@ static void take_channel(void)
   CHECK(done(q, AHIE_OK));
 }
 
+/* As in link_to_ended(), but now two writes are more important than b, which
+   has ended: the second one must not take the channel of the first one */
+static void keep_channel(void)
+{
+  struct Io *q[2];
+  ULONG ended;
+  int i;
+
+  busy();
+  a->r.ahir_Std.io_Message.mn_Node.ln_Pri = 1;
+  hw->eos[1] = 1;
+  mix();
+  ended = signals;
+  signals = 0;
+  for(i = 0; i < 2; i++)
+  {
+    q[i] = send(CMD_WRITE, 4, NULL);
+    q[i]->r.ahir_Std.io_Message.mn_Node.ln_Pri = 1;
+  }
+  pump();
+  signals = ended;
+  pump();
+  CHECK(done(b, AHIE_OK));
+  CHECK(plays == 3);
+
+  for(i = 0; i < 2; i++)
+  {
+    mix();
+    sound_ends(1);
+    CHECK(done(q[i], AHIE_OK));
+  }
+}
+
 /* The unit process hasn't seen them yet */
 static void at_port(void)
 {
@@ -1530,6 +1563,7 @@ const struct Test tests[] =
   { "writes without a channel",               no_channel },
   { "CMD_WRITE linked to a sound that has just ended", link_to_ended },
   { "a write takes the channel of another",   take_channel },
+  { "a write that has ended has no channel",  keep_channel },
   { "AbortIO() and CMD_FLUSH at the port",    at_port },
   { "AbortIO() of linked writes",             abort_linked },
   { "the volume of linked writes",            linked_volume },

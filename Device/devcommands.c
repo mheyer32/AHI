@@ -1486,10 +1486,14 @@ AddWriter ( struct AHIRequest *ioreq,
     // AbortIO() has been called, and marked the channel MUTE, but the
     // SoundFunc() has yet not been called to move the chennel into the
     // FREE state.
+    //
+    // If the last one has ended, another request may already play on its
+    // channel. RethinkPlayers() will soon remove it and try again.
 
-    ioreq2 = (struct AHIRequest *) iounit->PlayingList.mlh_TailPred; 
+    ioreq2 = (struct AHIRequest *) iounit->PlayingList.mlh_TailPred;
 
     if( ( iounit->PlayingList.mlh_Head->mln_Succ != NULL ) &&
+        ( ioreq2->ahir_Std.io_Command != AHICMD_WRITTEN ) &&
         ( ioreq->ahir_Std.io_Message.mn_Node.ln_Pri >
           ioreq2->ahir_Std.io_Message.mn_Node.ln_Pri ) )
     {
