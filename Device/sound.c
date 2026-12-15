@@ -1359,7 +1359,7 @@ _AHI_SampleFrameSize( ULONG           sampletype,
   if(AHIBase->ahib_DebugLevel >= AHI_DEBUG_LOW)
   {
     Debug_SampleFrameSize(sampletype);
-    KPrintF("=>%ld\n",type2bytes[sampletype]);
+    KPrintF("=>%ld\n",result);
   }
 
   return result;

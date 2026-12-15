@@ -831,8 +831,12 @@ ReadCmd ( struct AHIRequest *ioreq,
 
   ioreq->ahir_Std.io_Actual = 0;
 
+  if(AHI_SampleFrameSize(ioreq->ahir_Type) == 0)
+  {
+    error = AHIE_BADSAMPLETYPE;
+  }
   /* Start recording if neccessary */
-  if( ! iounit->IsRecording)
+  else if( ! iounit->IsRecording)
   {
     if( ! HaveHardware(iounit, AHIBase))
     {
@@ -854,14 +858,14 @@ ReadCmd ( struct AHIRequest *ioreq,
     }
   }
 
-  if(iounit->IsRecording)
+  if(iounit->IsRecording && ! error)
   {
     AHI_ControlAudio(iounit->AudioCtrl,
         AHIC_MixFreq_Query, (ULONG) &mixfreq,
         TAG_DONE);
 
     /* Initialize ahir_Frequency for the assembler record routines */
-    if(ioreq->ahir_Frequency && mixfreq)
+    if(ioreq->ahir_Frequency && ioreq->ahir_Frequency <= (mixfreq << 15))
       ioreq->ahir_Frequency = ((mixfreq << 15) / ioreq->ahir_Frequency) << 1;
     else
       ioreq->ahir_Frequency = 0x00010000;       // Fixed 1.0
@@ -995,11 +999,20 @@ WriteCmd ( struct AHIRequest *ioreq,
 
   if(iounit->IsPlaying && !error)
   {
-    // Convert length in bytes to length in samples
+    ULONG size = AHI_SampleFrameSize(ioreq->ahir_Type);
 
-    ioreq->ahir_Std.io_Length /= AHI_SampleFrameSize(ioreq->ahir_Type);
+    if(size == 0)
+    {
+      error = AHIE_BADSAMPLETYPE;
+    }
+    else
+    {
+      // Convert length in bytes to length in samples
 
-    NewWriter(ioreq, iounit, AHIBase);
+      ioreq->ahir_Std.io_Length /= size;
+
+      NewWriter(ioreq, iounit, AHIBase);
+    }
   }
 
   if(error)

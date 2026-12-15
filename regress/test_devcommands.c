@@ -347,7 +347,7 @@ ULONG AHIsub_UnloadSound()     { return AHIS_UNKNOWN; }
 void AHIsub_Disable(APTR ctrl) { valid(ctrl); disabled++; }
 void AHIsub_Enable(APTR ctrl)  { valid(ctrl); disabled--; }
 
-ULONG AHI_SampleFrameSize(ULONG type) { return type == AHIST_S16S ? 4 : 0; }
+ULONG AHI_SampleFrameSize(ULONG type) { return _AHI_SampleFrameSize(type, AHIBase); }
 ULONG AHI_BestAudioIDA(struct TagItem *t) { return AHI_INVALID_ID; }
 void  KPrintFArgs(UBYTE *fmt, ULONG *args) { }
 ULONG AHI_NextAudioID()   { return 0; }
@@ -751,6 +751,48 @@ static void short_read(void)
   CHECK(!unit->IsRecording && !hw->recording);
 }
 
+/* CMD_WRITE or CMD_READ with a wrong sample type or frequency */
+static struct Io *send_bad(UWORD command, ULONG type, ULONG freq)
+{
+  struct Io *q = send(command, 4, NULL);
+
+  q->r.ahir_Type = type;
+  q->r.ahir_Frequency = freq;
+  pump();
+  return q;
+}
+
+static void bad_type(void)
+{
+  static const ULONG types[] = { 5, AHIST_M8U, AHIST_BW | AHIST_S16S, AHIST_NOTYPE };
+  struct Io *q;
+  int i;
+
+  for(i = 0; i < 4; i++)
+  {
+    q = send_bad(CMD_WRITE, types[i], 44100);
+    CHECK(done(q, AHIE_BADSAMPLETYPE));
+    CHECK(q->r.ahir_Std.io_Actual == 0);
+  }
+  CHECK(empty() && live == 0 && plays == 0);
+
+  CHECK(done(send_bad(CMD_READ, 5, 44100), AHIE_BADSAMPLETYPE));
+  CHECK(!unit->IsRecording);
+
+  /* While another one records */
+  r = run(CMD_READ, 12);
+  record(); pump();
+  CHECK(done(send_bad(CMD_READ, 5, 44100), AHIE_BADSAMPLETYPE));
+  q = send_bad(CMD_READ, AHIST_M8U, 44100);     /* it has a size */
+  record(); pump();
+  CHECK(done(q, AHIE_BADSAMPLETYPE));
+  CHECK(done(r, AHIE_OK));
+
+  q = send_bad(CMD_READ, AHIST_S16S, ~0);
+  record(); pump();
+  CHECK(done(q, AHIE_OK));
+}
+
 /* Each of the 11 things that a unit needs is missing once */
 static void open_fails(void)
 {
@@ -1022,6 +1064,7 @@ const struct Test tests[] =
   { "CMD_READ after recording has stopped",   read_after_pause },
   { "two CMD_READs from one buffer",          two_readers },
   { "recording stops after a short CMD_READ", short_read },
+  { "unknown sample types",                   bad_type },
   { "OpenDevice() fails and cleans up",       open_fails },
   { "a sound of length 0 in a loop",          empty_loop },
   { "a sound played at 1 Hz",                 very_slow },
