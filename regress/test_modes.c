@@ -43,7 +43,7 @@ static struct ModeFile
 #define UNLOCKED 999            /* what UnLock() leaves in IoErr() */
 
 static LONG   ioerr, fault;
-static int    messages, opens, scans, no_device, next;
+static int    messages, opens, scans, no_device, no_iff, next;
 static ULONG  reply[5];         /* of ReadArgs() */
 static BOOL   in_dir;
 
@@ -111,6 +111,11 @@ void Close() { live--; ioerr = 0; }
 
 struct RDArgs *ReadArgs(const char *template, LONG *array, struct RDArgs *r)
 {
+  if(reply[0] && strcmp(*(char **) reply[0], "BAD_ARGS") == 0)
+  {
+    ioerr = ERROR_KEY_NEEDS_ARG;
+    return NULL;
+  }
   memcpy(array, reply, sizeof(reply));
   return AllocVec(sizeof(struct RDArgs), 0);
 }
@@ -122,7 +127,7 @@ void PutStr()                                  { messages++; }
 
 /*** iffparse *****************************************************************/
 
-struct IFFHandle *AllocIFF(void)     { return AllocVec(sizeof(struct IFFHandle), 0); }
+struct IFFHandle *AllocIFF(void)     { return no_iff ? NULL : AllocVec(sizeof(struct IFFHandle), 0); }
 void FreeIFF(struct IFFHandle *iff)  { FreeVec(iff); }
 void InitIFFasDOS()                  { }
 LONG OpenIFF()                       { return 0; }
@@ -362,6 +367,13 @@ static void errors(void)
 
   CHECK(has(0x550000));
   CHECK(add("DEVS:AudioModes", NULL, NULL) == 0);       /* with one bad file */
+
+  CHECK(add("BAD_ARGS", NULL, NULL) == RETURN_FAIL);
+  CHECK(messages == 1 && fault == ERROR_KEY_NEEDS_ARG);
+
+  no_iff = 1;
+  CHECK(add("NEW", NULL, NULL) == RETURN_ERROR);
+  CHECK(fault == ERROR_NO_FREE_STORE);
 }
 
 static void unknown(void)

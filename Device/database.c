@@ -637,12 +637,13 @@ AddModeFile ( UBYTE *filename )
     { TAG_MORE,             0 }
   };
   ULONG rc=FALSE;
-  LONG  error=ERROR_OBJECT_WRONG_TYPE;
+  LONG  error=ERROR_NO_FREE_STORE;
 
   iff = AllocIFF();
 
   if(iff != NULL)
   {
+    error = ERROR_OBJECT_WRONG_TYPE;
 
     iff->iff_Stream = (ULONG) Open(filename, MODE_OLDFILE);
 

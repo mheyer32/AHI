@@ -351,6 +351,11 @@ main( void )
       }
     }
   }
+  else
+  {
+    PrintFault( IoErr(), "AddAudioModes" );
+    rc = RETURN_FAIL;
+  }
 
   cleanup();
   return rc;
