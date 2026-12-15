@@ -16,7 +16,8 @@ ULONG Wait(ULONG mask);
 
 static struct AHIAudioCtrlDrv *AudioCtrl;       /* for the macro dd */
 static struct Library device;
-static int writes, waits, fails;
+static struct Hook mixer;
+static int writes, waits, fails, mixes;
 
 BYTE AllocSignal(LONG n)               { return 20; }
 void FreeSignal(LONG n)                { }
@@ -32,9 +33,16 @@ struct MsgPort *CreateMsgPort(void)
 }
 
 void DeleteMsgPort(struct MsgPort *port) { }
-struct IORequest *CreateIORequest(struct MsgPort *port, ULONG size) { return AllocVec(size, 0); }
+struct IORequest *CreateIORequest(struct MsgPort *port, ULONG size) { return AllocVec(size, MEMF_CLEAR); }
 void DeleteIORequest(struct IORequest *io) { FreeVec(io); }
-int  CallHookPkt()                     { return 0; }
+
+/* The pre-timer function returns a BOOL: the upper half of d0 is anything */
+int CallHookPkt(struct Hook *hook, Object *object, APTR message)
+{
+  mixes += hook == &mixer;
+  return 0xa0000;
+}
+
 int  AHI_SampleFrameSize()             { return 4; }
 
 BYTE OpenDevice(const char *name, ULONG unit, struct IORequest *io, ULONG flags)
@@ -68,6 +76,7 @@ void setup(void)
 {
   AudioCtrl = calloc(1, sizeof(struct AHIAudioCtrlDrv));
   AudioCtrl->ahiac_DriverData = calloc(1, sizeof(struct DeviceData));
+  AudioCtrl->ahiac_MixerFunc = &mixer;
 }
 
 static void run(void)
@@ -77,9 +86,10 @@ static void run(void)
 
   task.tc_UserData = AudioCtrl;
   exec.ThisTask = &task;
-  writes = waits = 0;
+  writes = waits = mixes = 0;
   Slave(&exec);
   CHECK(writes == waits && live == 0);
+  CHECK(mixes == writes);
 }
 
 static void stopped(void)

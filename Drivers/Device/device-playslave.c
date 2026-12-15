@@ -120,7 +120,7 @@ Slave( struct ExecBase* SysBase )
 
 	    while( running )
 	    {
-	      int skip_mix;
+	      BOOL skip_mix;            // only the lower half of d0 is valid
 	      APTR tmp_buff;
 	      struct AHIRequest* tmp_io;
 	      
