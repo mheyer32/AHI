@@ -891,12 +891,39 @@ static void empty_loop(void)
   hw->a.ac.ahiac_SoundFunc = &hook;     /* it is set again every time */
   play(4);
   CHECK(memcmp(out, silence, sizeof(out)) == 0);
-  CHECK(hook_calls == 4);
+  CHECK(hook_calls == 8);               /* two in every pass */
 
   hw->a.ac.ahiac_SoundFunc = NULL;      /* and the next sound is heard */
   start(1, 4, 44100);
   play(1);
   CHECK(out[0][PASS * 2 - 1] != 0);
+}
+
+static void start_again(struct Hook *h, APTR ctrl, struct AHISoundMessage *m)
+{
+  hook_calls++;
+  AHI_SetSound(m->ahism_Channel, 0, 0, 0, ctrl, AHISF_IMM);
+  AHI_SetSound(m->ahism_Channel, (ULONG) h->h_Data, 0, 0, ctrl, AHISF_NONE);
+}
+
+/* SoundFunc() starts an empty sound at once, with nothing and with a sound after it */
+static void empty_start(void)
+{
+  static const UWORD after[] = { AHI_NOSOUND, 1 };
+  struct Hook hook;
+  int i;
+
+  hook.h_SubEntry = (HOOKFUNC) start_again;
+  hw->a.ac.ahiac_SoundFunc = &hook;
+  start(1, 4, 44100);
+  start(0, 0, 44100);
+  for(i = 0; i < 2; i++)
+  {
+    hook.h_Data = (APTR) (ULONG) after[i];
+    hook_calls = 0;
+    play(4);
+    CHECK(hook_calls <= 12);
+  }
 }
 
 /* The sounds last 2^32 and 40000 * 2^16 output samples; with 96000 Hz one
@@ -950,6 +977,26 @@ static void empty_write(void)
   q[0] = run(CMD_WRITE, 0);
   play(2);
   CHECK(done(q[0], AHIE_OK));
+  CHECK(empty() && live == 0);
+}
+
+/* A player with two buffers: when the first write is back, it links the next
+   one to the last of one, two and three empty writes */
+static void link_to_empty(void)
+{
+  struct Io *q[5];
+  int n, i;
+
+  for(n = 1; n <= 3; n++)
+  {
+    for(i = 0; i <= n; i++) q[i] = send(CMD_WRITE, i ? 0 : 4, i ? q[i - 1] : NULL);
+    pump();
+    for(i = 0; i < 8 && !q[0]->replies; i++) play(1);
+    q[n + 1] = send(CMD_WRITE, 4, q[n]);
+    pump();
+    play(8);
+    for(i = 0; i < n + 2; i++) CHECK(done(q[i], AHIE_OK));
+  }
   CHECK(empty() && live == 0);
 }
 
@@ -1476,8 +1523,10 @@ const struct Test tests[] =
   { "unknown sample types",                   bad_type },
   { "OpenDevice() fails and cleans up",       open_fails },
   { "a sound of length 0 in a loop",          empty_loop },
+  { "SoundFunc() starts a sound of length 0", empty_start },
   { "a sound played at 1 Hz",                 very_slow },
   { "CMD_WRITE of length 0",                  empty_write },
+  { "CMD_WRITE linked to one of length 0",    link_to_empty },
   { "writes without a channel",               no_channel },
   { "CMD_WRITE linked to a sound that has just ended", link_to_ended },
   { "a write takes the channel of another",   take_channel },

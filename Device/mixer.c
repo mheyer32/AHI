@@ -1242,6 +1242,7 @@ Mix( struct Hook*             unused_Hook,
   struct AHIChannelData	*cd;
   void                  *dstptr;
   LONG                   samplesleft;
+  int                    empties;
 
   UBYTE *buffer_start = dst;
   UBYTE *buffer_end = buffer_start + audioctrl->ahiac_BuffSizeNow;
@@ -1268,6 +1269,7 @@ Mix( struct Hook*             unused_Hook,
     {
       samplesleft = audioctrl->ac.ahiac_BuffSamples;
       dstptr      = dst;
+      empties     = 0;
 
       while(TRUE) // .contchannel
       {
@@ -1692,10 +1694,13 @@ Mix( struct Hook*             unused_Hook,
             cd->cd_LoopChanges = cd->cd_Changes + 1;
             cd->cd_EOS = TRUE;      // signal End-Of-Sample
 
-            // Empty sounds can follow each other forever, so the next one
-            // has to wait for the next call
-            if( empty && cd->cd_Samples == 0 )
+            // Empty sounds can follow each other forever, so after the second
+            // one the rest waits for the next call. But not SoundFunc():
+            // NewWriter() would link a request to one that has ended.
+            if( empty && empties++ )
             {
+              cd->cd_EOS = FALSE;
+              CallSoundHook( audioctrl, &cd->cd_ChannelNo );
               break;
             }
 
