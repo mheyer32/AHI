@@ -63,10 +63,18 @@ void
 CallSoundHook( struct AHIPrivAudioCtrl *audioctrl,
                void* arg )
 {
+  // Read once: the program can take it away now, if the driver mixes in a task
+  struct Hook *hook = audioctrl->ac.ahiac_SoundFunc;
+
+  if( hook == NULL )
+  {
+    return;
+  }
+
   switch( MixBackend )
   {
     case MB_NATIVE:
-      CallHookPkt( audioctrl->ac.ahiac_SoundFunc,
+      CallHookPkt( hook,
                    audioctrl,
                    arg );
       break;

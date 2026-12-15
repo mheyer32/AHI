@@ -303,9 +303,11 @@ SamplerFunc( struct Hook*             hook,
              struct AHIPrivAudioCtrl* actrl,
              struct AHIRecordMessage* recmsg )
 {
-  if(actrl->ahiac_RecordFunc)
+  struct Hook *func = actrl->ahiac_RecordFunc;  // The program can take it away now
+
+  if(func)
   {
-    CallHookPkt(actrl->ahiac_RecordFunc, actrl, recmsg);
+    CallHookPkt(func, actrl, recmsg);
   }
 }
 
