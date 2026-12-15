@@ -4,6 +4,7 @@
    for intuition, gadtools, locale and the audio modes. */
 
 #include <stdarg.h>
+#include <libraries/asl.h>
 
 #include "ahi_def.h"
 
@@ -13,7 +14,8 @@ struct Library       *GadToolsBase, *LocaleBase;
 struct IntuitionBase *IntuitionBase;
 
 /* What goes wrong; with the last one, a user closes the requester */
-static enum { NO_MODES, NO_WINDOW, NO_LAYOUT, NO_MENU, CLOSED } problem;
+static enum { NO_MODES, NO_SCREEN, NO_WINDOW, NO_LAYOUT, NO_MENU, RESIZED, CLOSED } problem;
+static int got_messages;
 
 static struct Screen  screen;
 static struct Window  window, source;   /* the requester's and the program's */
@@ -45,13 +47,25 @@ STRPTR GetCatalogStr(struct Catalog *c)        { return (STRPTR) c; }
 
 /*** Intuition and gadtools ***************************************************/
 
-struct Screen *LockPubScreen()                 { return &screen; }
+struct Screen *LockPubScreen()                 { return problem == NO_SCREEN ? NULL : &screen; }
 void  UnlockPubScreen()                        { }
-APTR  FindSemaphore()                          { return NULL; }
+void  ObtainSemaphore()                        { }
+void  ReleaseSemaphore()                       { }
 void  Forbid()                                 { }
 void  Permit()                                 { }
 int   Stricmp(const char *a, const char *b)    { return strcasecmp(a, b); }
 char *SprintfA(char *dst, const char *fmt, ULONG *args) { return strcpy(dst, "mode"); }
+
+/* The user's settings for requesters: half as large as the screen */
+APTR FindSemaphore()
+{
+  static struct AslSemaphore asl =
+  {
+    .as_Version = 45, .as_Size = sizeof(struct AslSemaphore), .as_SizePosition = ASLSIZE_RelativeSize,
+    .as_RelativeWidth = 50, .as_RelativeHeight = 50
+  };
+  return problem == NO_SCREEN ? &asl : NULL;
+}
 
 ULONG PackBoolTags(ULONG flags, struct TagItem *tags, struct TagItem *map)
 {
@@ -75,7 +89,7 @@ struct Window *OpenWindowTags(APTR nw, Tag tag, ...)
   va_list tags;
   ULONG   data;
 
-  if(problem == NO_WINDOW) return NULL;
+  if(problem == NO_WINDOW || problem == NO_SCREEN) return NULL;
 
   live++;
   window.Width    = 400;
@@ -102,7 +116,7 @@ LONG IntuiTextLength(struct IntuiText *t)      { return 8 * strlen(t->IText); }
 struct TextFont *OpenFont()
 {
   static struct TextFont font = { .tf_XSize = 8 };
-  return problem == NO_LAYOUT ? NULL : &font;
+  return problem == NO_LAYOUT || (problem == RESIZED && got_messages) ? NULL : &font;
 }
 
 APTR CreateMenus()                             { return problem == NO_MENU ? NULL : &screen; }
@@ -130,19 +144,20 @@ APTR  ItemAddress()          { abort(); }
 /*** Messages *****************************************************************/
 
 static struct IntuiMessage messages[2];
-static int got_messages, replies;
+static int replies;
 
 ULONG Wait()                                   { return ~0; }
 void  ReplyMsg()                               { CHECK(!"a message is left"); }
 void  GT_ReplyIMsg(struct IntuiMessage *m)     { CHECK(m == &messages[replies]); replies++; }
 
-/* One for the program's window, then the user closes the requester */
+/* One for the program's window, then the user closes the requester or makes it
+   larger, for the first time without a font */
 struct IntuiMessage *GT_GetIMsg()
 {
   if(got_messages == 2) return NULL;
   messages[0].IDCMPWindow = &source;
   messages[1].IDCMPWindow = &window;
-  messages[1].Class = IDCMP_CLOSEWINDOW;
+  messages[1].Class = problem == RESIZED ? IDCMP_NEWSIZE : IDCMP_CLOSEWINDOW;
   return &messages[got_messages++];
 }
 
@@ -179,9 +194,11 @@ static ULONG request(int what, struct Window *shared)
 
 static void fails(void)
 {
+  CHECK(!request(NO_SCREEN, NULL));
   CHECK(!request(NO_WINDOW, NULL));
   CHECK(!request(NO_LAYOUT, NULL));
   CHECK(!request(NO_MENU, NULL));
+  CHECK(!request(RESIZED, &source));
 }
 
 /* The strings of the first call are gone when the second one needs them */

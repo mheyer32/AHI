@@ -827,6 +827,7 @@ static BOOL HandleReq( struct AHIAudioModeRequesterExt *req )
           {
             // ERROR! Quit.
             done=TRUE;
+            rc=FALSE;
             break;
           }
         break;
@@ -1474,7 +1475,10 @@ _AHI_AudioRequestA( struct AHIAudioModeRequester* req_in,
     screen     = pub_screen;
   }
 
-  CalculateWindowSizePos( req, screen );
+  if( screen != NULL ) // Or the window won't open
+  {
+    CalculateWindowSizePos( req, screen );
+  }
 
   // Clear ownIDCMP flag
   req->Flags &= ~ownIDCMP;

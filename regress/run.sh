@@ -1,6 +1,7 @@
 #!/bin/sh
 # Tests of ahi.device, AddAudioModes, AHI-Handler and the drivers without an Amiga:
 # run.sh [Device directory]   The other three must be next to it.
+# NORACE=1 leaves out the slow one, with an interrupt after every instruction.
 # Needs gcc -m32, the NDK headers (NDK=directory, default: Bebbo's GCC) and, in
 # the path, m68k-amigaos-gcc, sfdc, vasmm68k_mot and vamos (amitools).
 
@@ -32,7 +33,7 @@ sed -n 's/^\(Debug_[A-Za-z]*\)(.*/void \1() {}/p' "$dev/debug.h" > "$tmp/debug.c
 # but not one that has a jump table.
 host()
 {
-  gcc -m32 -std=gnu89 -g -O1 -w -fno-strict-aliasing -DWORDS_BIGENDIAN \
+  gcc -m32 -std=gnu89 -D_GNU_SOURCE -g -O1 -w -fno-strict-aliasing -DWORDS_BIGENDIAN \
       -fsanitize=address,undefined -fno-sanitize=alignment -fno-sanitize-recover=undefined \
       -ffunction-sections -fno-jump-tables -Wl,--gc-sections \
       -I"$tmp" -I"$dev" -I"$dev/../AddAudioModes" -I"$dev/../AHI-Handler" -I"$here/../Include/C" \
@@ -42,8 +43,10 @@ host()
 }
 
 rc=0
-host "$here/test_devcommands.c" "$dev/devcommands.c" "$dev/misc.c" "$dev/devsupp.c" \
+set -- "$here/test_devcommands.c" "$dev/devcommands.c" "$dev/misc.c" "$dev/devsupp.c" \
      "$dev/sound.c" "$dev/mixer.c" "$tmp/table.c" "$dev"/addroutines_*.c
+host "$@"
+[ "$NORACE" ] || host -DRACE -fno-sanitize=all "$@"     # fewer instructions to interrupt
 host "$here/test_modes.c" "$dev/database.c"
 host "$here/test_audio.c" "$dev/audioctrl.c" "$dev/effectinit.c" "$dev/sound.c" "$dev/mixer.c" \
      "$dev/dspecho.c" "$dev/dspechofuncs.c" "$dev/misc.c" "$dev/modeinfo.c" "$dev/localize.c" \
@@ -53,6 +56,7 @@ host "$here/test_handler.c"
 host -I"$drv/Common" -I"$drv/Filesave" "$here/test_filesave.c"
 host -I"$drv/Common" -I"$drv/Filesave" "$here/test_drivers.c"
 host -I"$drv/Common" -I"$drv/Device" -DDEVICE "$here/test_drivers.c"
+host -I"$drv/Common" -I"$drv/Device" "$here/test_playslave.c"
 
 # addroutines_68k.s has its own code for the 68060; the 68020 runs both
 mkdir "$tmp/m68k"
