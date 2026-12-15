@@ -15,8 +15,8 @@ trap 'rm -rf "$tmp"' EXIT
 # fake.h replaces these
 mkdir "$tmp/proto" "$tmp/clib" "$tmp/devices"
 for h in config.h clib/alib_protos.h devices/timer.h proto/exec.h proto/dos.h \
-         proto/graphics.h proto/iffparse.h proto/intuition.h proto/timer.h \
-         proto/utility.h proto/ahi.h proto/ahi_sub.h
+         proto/gadtools.h proto/graphics.h proto/iffparse.h proto/intuition.h \
+         proto/locale.h proto/timer.h proto/utility.h proto/ahi.h proto/ahi_sub.h
 do
   : > "$tmp/$h"
 done
@@ -45,7 +45,9 @@ host "$here/test_devcommands.c" "$dev/devcommands.c" "$dev/misc.c" "$dev/devsupp
      "$dev/sound.c" "$dev/mixer.c" "$tmp/table.c" "$dev"/addroutines_*.c
 host "$here/test_modes.c" "$dev/database.c"
 host "$here/test_audio.c" "$dev/audioctrl.c" "$dev/effectinit.c" "$dev/sound.c" "$dev/mixer.c" \
-     "$dev/dspecho.c" "$dev/dspechofuncs.c" "$dev/misc.c" "$tmp/table.c" "$dev"/addroutines_*.c
+     "$dev/dspecho.c" "$dev/dspechofuncs.c" "$dev/misc.c" "$dev/modeinfo.c" "$dev/localize.c" \
+     "$tmp/table.c" "$dev"/addroutines_*.c
+host "$here/test_requester.c" "$dev/localize.c"
 
 # addroutines_68k.s has its own code for the 68060; the 68020 runs both
 mkdir "$tmp/m68k"

@@ -21,7 +21,7 @@ typedef struct timeval TimeVal_Type;
 #include <libraries/ahi_sub.h>
 #include <libraries/iffparse.h>
 
-extern struct Library *TimerBase;
+extern struct Library *TimerBase, *LocaleBase;
 
 APTR AllocVec(ULONG size, ULONG flags);
 struct Task *FindTask(APTR name);
