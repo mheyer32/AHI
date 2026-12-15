@@ -89,7 +89,7 @@ void DeleteIORequest(APTR p)           { free(p); }
 /*** The device. Its requests end at once. ************************************/
 
 static struct Library device;
-static int   requests;
+static int   requests, bad;             /* that one fails */
 static ULONG played;                    /* bytes */
 
 ULONG AHI_SampleFrameSize(ULONG type)
@@ -118,9 +118,11 @@ void SendIO(struct IORequest *request)
 
   check_request(request);
   CHECK(io->ahir_Frequency != 0);
+  CHECK(request->io_Message.mn_Node.ln_Type != NT_MESSAGE);     /* or it's still used */
+  request->io_Message.mn_Node.ln_Type = NT_MESSAGE;
   if(++requests > 10000) { CHECK(!"requests forever"); give_up(); }
 
-  io->ahir_Std.io_Error = 0;
+  io->ahir_Std.io_Error = requests == bad ? AHIE_HALFDUPLEX : 0;
   io->ahir_Std.io_Actual = io->ahir_Std.io_Length;
   io->ahir_Std.io_Actual -= io->ahir_Std.io_Actual % AHI_SampleFrameSize(io->ahir_Type);
 
@@ -130,7 +132,15 @@ void SendIO(struct IORequest *request)
     played += io->ahir_Std.io_Actual;
 }
 
-BYTE WaitIO(struct IORequest *io)      { check_request(io); return io->io_Error; }
+/* The second time, exec would remove it from the port once more */
+BYTE WaitIO(struct IORequest *io)
+{
+  check_request(io);
+  CHECK(io->io_Message.mn_Node.ln_Type == NT_MESSAGE);
+  io->io_Message.mn_Node.ln_Type = NT_REPLYMSG;
+  return io->io_Error;
+}
+
 void AbortIO(struct IORequest *io)     { check_request(io); }
 
 /*** Tests ********************************************************************/
@@ -247,6 +257,13 @@ static void files(void)
   /* Without an end */
   copy("AUDIO:T/AIFC/B/16/C/2", ACTION_READ, 500, 1);
   CHECK((LONG) aifc->FORMsize > 0 && (LONG) aifc->SSNDsize > 0);
+
+  /* The first packet ends in the header */
+  memset(sound, 0, sizeof(sound));
+  aiff->FORMid = ID_FORM;
+  aiff->AIFFid = ID_AIFF;
+  ((ULONG *) sound)[sizeof(sound) / 4 - 3] = ID_COMM;
+  CHECK(copy("AUDIO:", ACTION_WRITE, sizeof(sound), 1) == sizeof(sound));
 }
 
 /* Everything is missing once. The program tries again, then closes. */
@@ -270,6 +287,25 @@ static void no_memory(void)
   CHECK(live == 0);
 }
 
+/* The program tries again after the error, then closes */
+static void request_fails(void)
+{
+  LONG type;
+  int  errors, i;
+
+  for(type = ACTION_READ; type; type = type == ACTION_READ ? ACTION_WRITE : 0)
+  {
+    for(bad = 1; bad < 4; bad++)
+    {
+      requests = errors = 0;
+      copy("AUDIO:B/16/C/2/BUF/64", type, 100, 5);
+      for(i = 1; i <= 5; i++) errors += results[i] == -1;
+      CHECK(errors == 1);
+      CHECK(live == 0);
+    }
+  }
+}
+
 const struct Test tests[] =
 {
   { "AUDIO: with a tiny BUFFER",              tiny_buffer },
@@ -277,5 +313,6 @@ const struct Test tests[] =
   { "the name in the packet stays",           slashes },
   { "AIFF and AIFC files",                    files },
   { "AUDIO: without memory",                  no_memory },
+  { "AUDIO: when ahi.device fails",           request_fails },
   { NULL }
 };

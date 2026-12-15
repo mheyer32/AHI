@@ -417,6 +417,7 @@ int main(void)
               else {
                 packet->dp_Res2 = ERROR_READ_PROTECTED;
               }
+              FreeBuffers(data);        // The next read starts again
               break;
             }
 
@@ -583,13 +584,10 @@ int main(void)
         // Finish any playing requests
 
         if(data->writing) {
-          PlayAndSwap(data, data->offset);
+          PlayAndSwap(data, data->offset);      // Waits for writereq2
 
           if(data->writereq1) {
             WaitIO((struct IORequest *) data->writereq1);
-          }
-          if(data->writereq2) {
-            WaitIO((struct IORequest *) data->writereq2);
           }
         }
 
@@ -649,6 +647,16 @@ int main(void)
 LONG PlayAndSwap(struct HandlerData *data, LONG length) {
   void *temp;
 
+  if(data->writereq2 == NULL) {
+    data->writereq2 = AllocVec(sizeof (struct AHIRequest), MEMF_PUBLIC);
+
+    if(data->writereq2 == NULL) {
+      return ERROR_NO_FREE_STORE;
+    }
+
+    CopyMem(AHIio, data->writereq2, sizeof (struct AHIRequest));
+  }
+
   temp          = data->buffer1;
   data->buffer1 = data->buffer2;
   data->buffer2 = temp;
@@ -656,17 +664,6 @@ LONG PlayAndSwap(struct HandlerData *data, LONG length) {
   temp            = data->writereq1;
   data->writereq1 = data->writereq2;
   data->writereq2 = temp;
-
-
-  if(data->writereq1 == NULL) {
-    data->writereq1 = AllocVec(sizeof (struct AHIRequest), MEMF_PUBLIC);
-
-    if(data->writereq1 == NULL) {
-      return ERROR_NO_FREE_STORE;
-    }
-
-    CopyMem(AHIio, data->writereq1, sizeof (struct AHIRequest));
-  }
 
   data->offset = 0;
 
@@ -817,7 +814,7 @@ LONG ReadCOMMchunk(struct HandlerData *data, UBYTE *buffer, LONG length) {
   ExtCommonChunk *common;
 
   while(len > 0) {
-    if(((ULONG *) src)[0] == ID_COMM) {
+    if(((ULONG *) src)[0] == ID_COMM && len > 10) {     // All of it is here
       common = (ExtCommonChunk *) (src + 4);
       data->channels    = common->numChannels;
       data->bits        = common->sampleSize;
