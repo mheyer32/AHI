@@ -66,6 +66,16 @@
 
 typedef LONG (ADDFUNC)(ADDARGS);
 
+/*
+** Linear interpolation of 32 bit samples. The difference of two LONGs doesn't
+** always fit a LONG, but the difference of their halves does. offsetf has 31
+** bits (0 =< offsetf <= 0x7fffffff).
+*/
+
+#define LINEAR( start, end )\
+  ( ( ( (start) >> 1 ) + (LONG) ( ( (LONGLONG) ( ( (end) >> 1 ) - ( (start) >> 1 ) )\
+                                    * offsetf * 2 ) >> 32 ) ) * 2 )
+
 LONG AddByteMono( ADDARGS );
 LONG AddByteStereo( ADDARGS );
 LONG AddBytesMono( ADDARGS );

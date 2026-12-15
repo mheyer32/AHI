@@ -285,7 +285,7 @@ AddWords71( ADDARGS )
 
 #define offseti ( (long) ( offset >> 32 ) )
 
-#define offsetf ( offset & 0xffffffffULL )
+#define offsetf ( (LONG) ( (ULONG) offset >> 1 ) )
 
 LONG
 AddLong71( ADDARGS )
@@ -312,7 +312,7 @@ AddLong71( ADDARGS )
 
     endpoint = src[ offseti ];
 
-    startpoint += (LONG) (((LONGLONG) (endpoint - startpoint) * offsetf ) >> 32);
+    startpoint = LINEAR( startpoint, endpoint );
 
     if( StopAtZero &&
         ( ( lastpoint < 0 && startpoint >= 0 ) ||
@@ -366,8 +366,8 @@ AddLongs71( ADDARGS )
     endpointL = src[ offseti * 2 + 0 ];
     endpointR = src[ offseti * 2 + 1 ];
 
-    startpointL += (LONG) (((LONGLONG) (endpointL - startpointL) * offsetf ) >> 32);
-    startpointR += (LONG) (((LONGLONG) (endpointR - startpointR) * offsetf ) >> 32);
+    startpointL = LINEAR( startpointL, endpointL );
+    startpointR = LINEAR( startpointR, endpointR );
 
     if( StopAtZero &&
         ( ( lastpointL < 0 && startpointL >= 0 ) ||
@@ -457,14 +457,14 @@ Add7171( ADDARGS71 )
     endpointC   = src[ offseti * 8 + 6 ];
     endpointLFE = src[ offseti * 8 + 7 ];
 
-    startpointL   += (LONG) (((LONGLONG) (endpointL   - startpointL)   * offsetf ) >> 32);
-    startpointR   += (LONG) (((LONGLONG) (endpointR   - startpointR)   * offsetf ) >> 32);
-    startpointRL  += (LONG) (((LONGLONG) (endpointRL  - startpointRL)  * offsetf ) >> 32);
-    startpointRR  += (LONG) (((LONGLONG) (endpointRR  - startpointRR)  * offsetf ) >> 32);
-    startpointSL  += (LONG) (((LONGLONG) (endpointSL  - startpointSL)  * offsetf ) >> 32);
-    startpointSR  += (LONG) (((LONGLONG) (endpointSR  - startpointSR)  * offsetf ) >> 32);
-    startpointC   += (LONG) (((LONGLONG) (endpointC   - startpointC)   * offsetf ) >> 32);
-    startpointLFE += (LONG) (((LONGLONG) (endpointLFE - startpointLFE) * offsetf ) >> 32);
+    startpointL   = LINEAR( startpointL,   endpointL   );
+    startpointR   = LINEAR( startpointR,   endpointR   );
+    startpointRL  = LINEAR( startpointRL,  endpointRL  );
+    startpointRR  = LINEAR( startpointRR,  endpointRR  );
+    startpointSL  = LINEAR( startpointSL,  endpointSL  );
+    startpointSR  = LINEAR( startpointSR,  endpointSR  );
+    startpointC   = LINEAR( startpointC,   endpointC   );
+    startpointLFE = LINEAR( startpointLFE, endpointLFE );
 
     if( StopAtZero &&
         ( ( lastpointL < 0 && startpointL >= 0 ) ||
@@ -748,7 +748,7 @@ AddWords71B( ADDARGS )
 
 #define offseti ( (long) ( offset >> 32 ) )
 
-#define offsetf ( (long) ( 32768 - ( (unsigned long) ( offset & 0xffffffffULL ) >> 17 ) ) )
+#define offsetf ( (LONG) ( ~(ULONG) offset >> 1 ) )
 
 LONG
 AddLong71B( ADDARGS )
@@ -775,7 +775,7 @@ AddLong71B( ADDARGS )
 
     endpoint = src[ offseti ];
 
-    startpoint += (LONG) (((LONGLONG) (endpoint - startpoint) * offsetf ) >> 32);
+    startpoint = LINEAR( startpoint, endpoint );
 
     if( StopAtZero &&
         ( ( lastpoint < 0 && startpoint >= 0 ) ||
@@ -829,8 +829,8 @@ AddLongs71B( ADDARGS )
     endpointL = src[ offseti * 2 + 0 ];
     endpointR = src[ offseti * 2 + 1 ];
 
-    startpointL += (LONG) (((LONGLONG) (endpointL - startpointL) * offsetf ) >> 32);
-    startpointR += (LONG) (((LONGLONG) (endpointR - startpointR) * offsetf ) >> 32);
+    startpointL = LINEAR( startpointL, endpointL );
+    startpointR = LINEAR( startpointR, endpointR );
 
     if( StopAtZero &&
         ( ( lastpointL < 0 && startpointL >= 0 ) ||
@@ -920,14 +920,14 @@ Add7171B( ADDARGS71 )
     endpointC   = src[ offseti * 8 + 6 ];
     endpointLFE = src[ offseti * 8 + 7 ];
 
-    startpointL   += (LONG) (((LONGLONG) (endpointL   - startpointL)   * offsetf ) >> 32);
-    startpointR   += (LONG) (((LONGLONG) (endpointR   - startpointR)   * offsetf ) >> 32);
-    startpointRL  += (LONG) (((LONGLONG) (endpointRL  - startpointRL)  * offsetf ) >> 32);
-    startpointRR  += (LONG) (((LONGLONG) (endpointRR  - startpointRR)  * offsetf ) >> 32);
-    startpointSL  += (LONG) (((LONGLONG) (endpointSL  - startpointSL)  * offsetf ) >> 32);
-    startpointSR  += (LONG) (((LONGLONG) (endpointSR  - startpointSR)  * offsetf ) >> 32);
-    startpointC   += (LONG) (((LONGLONG) (endpointC   - startpointC)   * offsetf ) >> 32);
-    startpointLFE += (LONG) (((LONGLONG) (endpointLFE - startpointLFE) * offsetf ) >> 32);
+    startpointL   = LINEAR( startpointL,   endpointL   );
+    startpointR   = LINEAR( startpointR,   endpointR   );
+    startpointRL  = LINEAR( startpointRL,  endpointRL  );
+    startpointRR  = LINEAR( startpointRR,  endpointRR  );
+    startpointSL  = LINEAR( startpointSL,  endpointSL  );
+    startpointSR  = LINEAR( startpointSR,  endpointSR  );
+    startpointC   = LINEAR( startpointC,   endpointC   );
+    startpointLFE = LINEAR( startpointLFE, endpointLFE );
 
     if( StopAtZero &&
         ( ( lastpointL < 0 && startpointL >= 0 ) ||
