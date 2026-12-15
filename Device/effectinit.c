@@ -294,12 +294,12 @@ clear_DSPMask ( struct AHIPrivAudioCtrl *audioctrl )
 
   cd = audioctrl->ahiac_ChannelDatas;
 
-  audioctrl->ahiac_WetList = cd;
-  audioctrl->ahiac_DryList = NULL;
-
   AHIsubBase = audioctrl->ahiac_SubLib;
 
   AHIsub_Disable(&audioctrl->ac);
+
+  audioctrl->ahiac_WetList = cd;
+  audioctrl->ahiac_DryList = NULL;
 
   for(i = 0; i < audioctrl->ac.ahiac_Channels - 1; i++)
   {
