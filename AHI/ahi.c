@@ -397,26 +397,26 @@ void NewMode(int selectedmode) {
 
   // Make sure everything is within bounds!
 
-  state.FreqSelected = max(state.FreqSelected, 0);  
-  state.FreqSelected = min(state.FreqSelected, state.Frequencies);
+  state.FreqSelected = min(state.FreqSelected, state.Frequencies - 1);
+  state.FreqSelected = max(state.FreqSelected, 0);
 
   state.ChannelsSelected = max(state.ChannelsSelected, 1);
   state.ChannelsSelected = min(state.ChannelsSelected, state.Channels);
   
+  state.OutVolSelected = min(state.OutVolSelected, state.OutVols - 1);
   state.OutVolSelected = max(state.OutVolSelected, 0);
-  state.OutVolSelected = min(state.OutVolSelected, state.OutVols);
-  
+
+  state.MonVolSelected = min(state.MonVolSelected, state.MonVols - 1);
   state.MonVolSelected = max(state.MonVolSelected, 0);
-  state.MonVolSelected = min(state.MonVolSelected, state.MonVols);
-  
+
+  state.GainSelected = min(state.GainSelected, state.Gains - 1);
   state.GainSelected = max(state.GainSelected, 0);
-  state.GainSelected = min(state.GainSelected, state.Gains);
 
+  state.InputSelected = min(state.InputSelected, state.Inputs - 1);
   state.InputSelected = max(state.InputSelected, 0);
-  state.InputSelected = min(state.InputSelected, state.Inputs);
 
+  state.OutputSelected = min(state.OutputSelected, state.Outputs - 1);
   state.OutputSelected = max(state.OutputSelected, 0);
-  state.OutputSelected = min(state.OutputSelected, state.Outputs);
 
   // Remove any \r's or \n's from version string
 

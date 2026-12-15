@@ -692,8 +692,8 @@ BOOL BuildGUI(char *screenname)
   MUIApp = ApplicationObject,
     MUIA_Application_Title, (char *) msgTextProgramName,
     MUIA_Application_Version, Version,
-    MUIA_Application_Copyright, "©1996-2005 Martin Blom",
-    MUIA_Application_Author, "Stéphane Barbaray/Martin Blom",
+    MUIA_Application_Copyright, "\2511996-2005 Martin Blom",
+    MUIA_Application_Author, "St\351phane Barbaray/Martin Blom",
     MUIA_Application_Base, "AHI",
     MUIA_Application_HelpFile, HELPFILE,
     MUIA_Application_Menustrip, MUIMenu = MUI_MakeObject(MUIO_MenustripNM,Menus,0),
@@ -828,7 +828,7 @@ void EventLoop(void)
             if( file != NULL )
             {
               CopyMem(request->fr_Drawer, file, strlen(request->fr_Drawer)+1);
-              AddPart(file, request->fr_File, 128);
+              AddPart(file, request->fr_File, strlen(request->fr_Drawer)+128);
               NewSettings(file);
               GUINewSettings();
               FreeVec(file);
@@ -870,7 +870,7 @@ void EventLoop(void)
             if( file != NULL )
             {
               CopyMem(request->fr_Drawer, file, strlen(request->fr_Drawer)+1);
-              AddPart(file, request->fr_File, 128);
+              AddPart(file, request->fr_File, strlen(request->fr_Drawer)+128);
               SaveSettings(file, UnitList);
               if(SaveIcons)
               {
@@ -892,7 +892,7 @@ void EventLoop(void)
       {
         char* args[] = { "\033c", 
                          (char*)msgTextProgramName,
-                         "1996-2005 Stéphane Barbaray/Martin Blom"
+                         "1996-2005 St\351phane Barbaray/Martin Blom"
                        };
 
         MUI_RequestA(MUIApp, MUIWindow, 0, (char *) msgTextProgramName,
