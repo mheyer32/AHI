@@ -115,7 +115,8 @@ update_DSPEcho ( struct AHIEffDSPEcho *echo,
                  struct AHIPrivAudioCtrl *audioctrl )
 {
   ULONG size, samplesize;
-  struct Echo *es;
+  Fixed feedback = echo->ahiede_Feedback;
+  struct Echo *es, *old;
 
   ULONG data_flags = MEMF_ANY;
   
@@ -191,16 +192,19 @@ update_DSPEcho ( struct AHIEffDSPEcho *echo,
 	break;
     }
 
+    // At 1.0, the sum of the products doesn't fit in 32 bits
+    if(feedback > 0xffff) feedback = 0xffff;
+
     es->ahiecho_Delay      = echo->ahiede_Delay;
     es->ahiecho_MixD       = echo->ahiede_Mix;
     es->ahiecho_MixN       = 0x10000 - echo->ahiede_Mix;
-    es->ahiecho_FeedbackDO = (echo->ahiede_Feedback >> 8) *
+    es->ahiecho_FeedbackDO = (feedback >> 8) *
                              (echo->ahiede_Cross >> 8);
-    es->ahiecho_FeedbackDS = (echo->ahiede_Feedback >> 8) *
+    es->ahiecho_FeedbackDS = (feedback >> 8) *
                              ((0x10000 - echo->ahiede_Cross) >> 8);
-    es->ahiecho_FeedbackNO = ((0x10000 - echo->ahiede_Feedback) >> 8) *
+    es->ahiecho_FeedbackNO = ((0x10000 - feedback) >> 8) *
                              (echo->ahiede_Cross >> 8);
-    es->ahiecho_FeedbackNS = ((0x10000 - echo->ahiede_Feedback) >> 8) *
+    es->ahiecho_FeedbackNS = ((0x10000 - feedback) >> 8) *
                              ((0x10000 - echo->ahiede_Cross) >> 8);
 
     audioctrl->ahiac_EchoMasterVolume = 0x10000;
@@ -242,7 +246,9 @@ update_DSPEcho ( struct AHIEffDSPEcho *echo,
 
     // Structure filled, make it available to the mixing routine
 
+    old = audioctrl->ahiac_EffDSPEchoStruct;
     audioctrl->ahiac_EffDSPEchoStruct = es;
+    AHIFreeVec(old);
 
     return TRUE;
   }
