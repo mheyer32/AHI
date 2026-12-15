@@ -1049,7 +1049,6 @@ _AHI_ControlAudioA( struct AHIPrivAudioCtrl* audioctrl,
         playflags &= ~AHISF_RECORD;
         stopflags |= AHISF_RECORD;
       }
-      update=FALSE;
       break;
     case AHIC_MixFreq_Query:
       *ptr=audioctrl->ac.ahiac_MixFreq;
