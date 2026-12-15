@@ -211,9 +211,11 @@ version.h:	version.rev version.date \
 	 echo "#define REVISION $$rev" >> $@ && \
 	 echo "#define VERS \"$$ver.$$rev ($$date) [AHI release $$ahiver.$$ahirev]\"" >> $@
 
+# sfdc 1.11f prints a stray comma before the first argument with --libarg=last
 gatestubs.c:	$(top_srcdir)/Include/SFD/ahi_lib.sfd
 	$(SFDC) $(SFDC_TARGET) --mode=gatestubs $^ --output $@ \
 	        --gateprefix=gw --libprefix=_ --libarg=last --addvectors=device
+	sed -i 's/(, /(/' $@
 
 gatestubs.h:	$(top_srcdir)/Include/SFD/ahi_lib.sfd
 	$(SFDC) $(SFDC_TARGET) --mode=gateproto $^ --output $@ \
