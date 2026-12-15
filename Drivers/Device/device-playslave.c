@@ -146,6 +146,7 @@ Slave( struct ExecBase* SysBase )
 		{
 		  KPrintF( DRIVER ": AHI device error %ld\n", err );
 //		  running = FALSE;
+		  ahi_io_used[ 0 ] = FALSE;     // It may be waited for only once
 		  break;
 		}
 	      }
