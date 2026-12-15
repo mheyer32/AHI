@@ -1341,35 +1341,30 @@ NewWriter ( struct AHIRequest *ioreq,
       if( ! ioreq->ahir_Link->ahir_Link)
       {
         struct AHIRequest *otherioreq = ioreq->ahir_Link;
-      
-        channel = GetExtras( otherioreq )->Channel;
-        GetExtras(ioreq)->Channel = NOCHANNEL;
-  
-        otherioreq->ahir_Link = ioreq;
+
         ioreq->ahir_Link = NULL;
-        Enqueue((struct List *) &iounit->WaitingList,(struct Node *) ioreq);
-  
-        if(channel != NOCHANNEL)
+
+        // The SoundFunc() follows the links and gives out the channels
+        AHIsub_Disable((struct AHIAudioCtrlDrv *) iounit->AudioCtrl);
+
+        if(otherioreq->ahir_Std.io_Command == AHICMD_WRITTEN)
         {
-          // Attach the request to the currently playing one
+          AHIsub_Enable((struct AHIAudioCtrlDrv *) iounit->AudioCtrl);
 
-          AHIsub_Disable((struct AHIAudioCtrlDrv *) iounit->AudioCtrl);
+          // It's finished! Start sound as if it wasn't delayed (see below);
+          AddWriter(ioreq, iounit, AHIBase);
+        }
+        else
+        {
+          channel = GetExtras(otherioreq)->Channel;
 
-          // Make SURE the current sound isn't already finished!
-          
-          if(otherioreq->ahir_Std.io_Command == AHICMD_WRITTEN)
+          otherioreq->ahir_Link = ioreq;
+          Enqueue((struct List *) &iounit->WaitingList,(struct Node *) ioreq);
+
+          if(channel != NOCHANNEL)
           {
-            AHIsub_Enable((struct AHIAudioCtrlDrv *) iounit->AudioCtrl);
+            // Attach the request to the currently playing one
 
-            // OOPS! It's finished! Undo...
-            Remove((struct Node *) ioreq);
-            otherioreq->ahir_Link = NULL;       // or RemPlayers() moves it
-
-            // Start sound as if it wasn't delayed (see below);
-            AddWriter(ioreq, iounit, AHIBase);
-          }
-          else
-          {
             if(iounit->Voices[channel].PlayingRequest == otherioreq)
             {
               // The linked sound is already playing. Attach this
@@ -1400,9 +1395,9 @@ NewWriter ( struct AHIRequest *ioreq,
 
 	      QueueRequest(ioreq, &iounit->Voices[channel]);
             }
-
-            AHIsub_Enable((struct AHIAudioCtrlDrv *) iounit->AudioCtrl);
           }
+
+          AHIsub_Enable((struct AHIAudioCtrlDrv *) iounit->AudioCtrl);
         }
       }
       else // She tried to add more than one request to another one
@@ -1525,10 +1520,9 @@ PlayRequest ( int channel,
 
   GetExtras(ioreq)->Channel = channel;
 
-  QueueRequest(ioreq->ahir_Link, &iounit->Voices[channel]);
-
   AHIsub_Disable((struct AHIAudioCtrlDrv *) iounit->AudioCtrl);
 
+  QueueRequest(ioreq->ahir_Link, &iounit->Voices[channel]);
   iounit->Voices[channel].PlayingRequest = NULL;
   iounit->Voices[channel].NextRequest = ioreq;
 
