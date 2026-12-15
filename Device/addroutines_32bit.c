@@ -22,8 +22,6 @@
 
 #include "addroutines.h"
 
-typedef long long LONGLONG;
-
 /******************************************************************************
 ** Add-Routines ***************************************************************
 ******************************************************************************/
@@ -57,7 +55,7 @@ into two loops in order to eliminate the FirstOffsetI test in the second loop.
 
 #define offseti ( (long) ( offset >> 32 ) )
 
-#define offsetf ( (LONG) ( (ULONG) offset >> 1 ) )
+#define offsetf ( (LONG) ( (ULONG) offset >> 17 ) )
 
 LONG
 AddLongMono( ADDARGS )
@@ -94,7 +92,7 @@ AddLongMono( ADDARGS )
 
     lastpoint = startpoint;
 
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft * startpoint ) >> 16 );
+    *dst++ += Scale( ScaleLeft, startpoint );
 
     offset += Add;
   }
@@ -143,8 +141,8 @@ AddLongStereo( ADDARGS )
 
     lastpoint = startpoint;
 
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft * startpoint ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleRight * startpoint ) >> 16 );
+    *dst++ += Scale( ScaleLeft, startpoint );
+    *dst++ += Scale( ScaleRight, startpoint );
 
     offset += Add;
   }
@@ -199,8 +197,8 @@ AddLongsMono( ADDARGS )
     lastpointL = startpointL;
     lastpointR = startpointR;
 
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft * startpointL  ) >> 16 )
-      + (LONG) ( ( (LONGLONG) ScaleRight * startpointR ) >> 16 );
+    *dst++ += Scale( ScaleLeft, startpointL )
+      + Scale( ScaleRight, startpointR );
 
     offset += Add;
   }
@@ -257,8 +255,8 @@ AddLongsStereo( ADDARGS )
     lastpointL = startpointL;
     lastpointR = startpointR;
 
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft * startpointL ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleRight * startpointR ) >> 16 );
+    *dst++ += Scale( ScaleLeft, startpointL );
+    *dst++ += Scale( ScaleRight, startpointR );
 
     offset += Add;
   }
@@ -315,8 +313,8 @@ Add71Mono( ADDARGS )
     lastpointL = startpointL;
     lastpointR = startpointR;
 
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft * startpointL  ) >> 16 )
-      + (LONG) ( ( (LONGLONG) ScaleRight * startpointR ) >> 16 );
+    *dst++ += Scale( ScaleLeft, startpointL )
+      + Scale( ScaleRight, startpointR );
 
     offset += Add;
   }
@@ -373,8 +371,8 @@ Add71Stereo( ADDARGS )
     lastpointL = startpointL;
     lastpointR = startpointR;
 
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft * startpointL ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleRight * startpointR ) >> 16 );
+    *dst++ += Scale( ScaleLeft, startpointL );
+    *dst++ += Scale( ScaleRight, startpointR );
 
     offset += Add;
   }
@@ -552,7 +550,7 @@ AddLofiLongsStereo( ADDARGS )
 
 /* Backward mixing code */
 
-#define offsetf ( (LONG) ( ~(ULONG) offset >> 1 ) )
+#define offsetf ( (LONG) ( 32768 - ( (ULONG) offset >> 17 ) ) )
 
 LONG
 AddLongMonoB( ADDARGS )
@@ -589,7 +587,7 @@ AddLongMonoB( ADDARGS )
 
     lastpoint = startpoint;
 
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft * startpoint ) >> 16 );
+    *dst++ += Scale( ScaleLeft, startpoint );
 
     offset -= Add;
   }
@@ -638,8 +636,8 @@ AddLongStereoB( ADDARGS )
 
     lastpoint = startpoint;
 
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft * startpoint ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleRight * startpoint ) >> 16 );
+    *dst++ += Scale( ScaleLeft, startpoint );
+    *dst++ += Scale( ScaleRight, startpoint );
 
     offset -= Add;
   }
@@ -695,8 +693,8 @@ AddLongsMonoB( ADDARGS )
     lastpointL = startpointL;
     lastpointR = startpointR;
 
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft * startpointL ) >> 16 ) +
-      (LONG) ( ( (LONGLONG) ScaleRight * startpointR ) >> 16 );
+    *dst++ += Scale( ScaleLeft, startpointL ) +
+      Scale( ScaleRight, startpointR );
 
     offset -= Add;
   }
@@ -753,8 +751,8 @@ AddLongsStereoB( ADDARGS )
     lastpointL = startpointL;
     lastpointR = startpointR;
 
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft * startpointL ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleRight * startpointR ) >> 16 );
+    *dst++ += Scale( ScaleLeft, startpointL );
+    *dst++ += Scale( ScaleRight, startpointR );
 
     offset -= Add;
   }
@@ -811,8 +809,8 @@ Add71MonoB( ADDARGS )
     lastpointL = startpointL;
     lastpointR = startpointR;
 
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft * startpointL ) >> 16 ) +
-      (LONG) ( ( (LONGLONG) ScaleRight * startpointR ) >> 16 );
+    *dst++ += Scale( ScaleLeft, startpointL ) +
+      Scale( ScaleRight, startpointR );
 
     offset -= Add;
   }
@@ -869,8 +867,8 @@ Add71StereoB( ADDARGS )
     lastpointL = startpointL;
     lastpointR = startpointR;
 
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft * startpointL ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleRight * startpointR ) >> 16 );
+    *dst++ += Scale( ScaleLeft, startpointL );
+    *dst++ += Scale( ScaleRight, startpointR );
 
     offset -= Add;
   }

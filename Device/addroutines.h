@@ -67,14 +67,31 @@
 typedef LONG (ADDFUNC)(ADDARGS);
 
 /*
-** Linear interpolation of 32 bit samples. The difference of two LONGs doesn't
-** always fit a LONG, but the difference of their halves does. offsetf has 31
-** bits (0 =< offsetf <= 0x7fffffff).
+** 32 bit samples in two parts, because the 68060 has no instruction for 64 bit
+** products: its library emulates them, too slowly to do that for every sample.
 */
 
-#define LINEAR( start, end )\
-  ( ( ( (start) >> 1 ) + (LONG) ( ( (LONGLONG) ( ( (end) >> 1 ) - ( (start) >> 1 ) )\
-                                    * offsetf * 2 ) >> 32 ) ) * 2 )
+/* ( scale * sample ) >> 16, without the 2 lowest bits of the sample. They make
+   room for a scale of up to 2.0. */
+
+static __inline LONG
+Scale( LONG scale, LONG sample )
+{
+  return scale * ( sample >> 16 ) + ( ( scale * ( ( sample >> 2 ) & 0x3fff ) ) >> 14 );
+}
+
+/* Linear interpolation (0 =< f <= 32768). The difference of two LONGs doesn't
+   always fit a LONG, but the difference of their halves does. */
+
+static __inline LONG
+Interpolate( LONG start, LONG end, LONG f )
+{
+  LONG diff = ( end >> 1 ) - ( start >> 1 );
+
+  return ( ( start >> 1 ) + ( diff >> 16 ) * f * 2 + ( ( (UWORD) diff * f ) >> 15 ) ) * 2;
+}
+
+#define LINEAR( start, end ) Interpolate( start, end, offsetf )
 
 LONG AddByteMono( ADDARGS );
 LONG AddByteStereo( ADDARGS );

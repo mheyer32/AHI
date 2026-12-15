@@ -596,7 +596,7 @@ static void far_apart(void)
     {
       LONG    src[16 * 8], dst[16 * 8] = { 0 }, points[16] = { 0 };
       LONG   *end = dst;
-      Fixed64 offset = b ? 0x8ffffffffLL : 0;
+      Fixed64 offset = b ? 0x900000000LL : 0;
 
       /* All the channels of a frame are the same, also if it has 1 or 2 */
       for(j = 0; j < 16 * 8; j++)
@@ -605,13 +605,41 @@ static void far_apart(void)
         src[j] = frame & 1 ? 0x7fffffff : 0x80000000;
       }
 
-      (*(b ? backward : forward)[i])(4, 0x4000, 0x4000, &points[0], &points[2], src, (void **) &end,
-                                     b ? 8 : 0, 0x80000000LL, &offset, FALSE);
-      j = (end - dst) / 4;                                      /* of one output frame */
+      (*(b ? backward : forward)[i])(8, 0x4000, 0x4000, &points[0], &points[2], src, (void **) &end,
+                                     b ? 9 : 0, 0x40000000LL, &offset, FALSE);
+      j = (end - dst) / 8;                                      /* of one output frame */
       CHECK(j == 1 || j == 2 || j == 8);
-      CHECK(abs(dst[2 * j]) > 0x1fff0000 && abs(dst[3 * j]) < 4);
+      CHECK(dst[4 * j] < -0x1fff0000 && abs(dst[6 * j]) < 4);
+      CHECK(abs(dst[5 * j] - dst[4 * j] / 2) < 4);
     }
   }
+}
+
+/* Compares with 64 bit numbers */
+static void wide_products(void)
+{
+  static const LONG samples[] =
+      { 0, 1, -1, 3, -4, 0xffff, 0x10000, -0x10001, 0x12345678, -0x12345678, 0x7fffffff, 0x80000000 };
+  static const LONG scales[] = { 0, 1, -1, 0x3fff, 0x4000, 0xb505, -0xb505, 0x10000, -0xffff };
+  static const LONG fractions[] = { 0, 1, 0x3fff, 0x4000, 0x7fff, 0x8000 };
+  int i, j;
+
+  for(i = 0; i < 12; i++)
+  {
+    long long start = samples[i];
+
+    for(j = 0; j < 9; j++)
+      CHECK(llabs((start * scales[j] >> 16) - Scale(scales[j], start)) <= 4);
+
+    for(j = 0; j < 12 * 6; j++)
+    {
+      long long diff = samples[j / 6] - start;
+
+      CHECK(llabs(start + (diff * fractions[j % 6] >> 15) - Interpolate(start, samples[j / 6], fractions[j % 6])) <= 4);
+    }
+  }
+
+  CHECK(abs(Scale(0x1ffff, 0x3fffffff) - 0x7fffbffd) <= 8);             /* almost 2.0 */
 }
 
 static void leave_mask(void)
@@ -742,6 +770,7 @@ const struct Test tests[] =
   { "AHI_GetAudioAttrs() with any index",     indexes },
   { "the next sound starts at the last sample", last_sample },
   { "32 bit samples far apart",               far_apart },
+  { "32 bit samples without 64 bit products", wide_products },
   { "channels leave the DSP mask",            leave_mask },
   { "AHIC_Record after a change",             record_too },
   { "wet and dry data in two buffers",        wet_and_dry },
