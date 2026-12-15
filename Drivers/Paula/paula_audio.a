@@ -1933,6 +1933,10 @@ AHIsub_Disable:
 	move.l	ahiac_DriverData(a2),a3
 	move.l	p_PaulaBase(a3),a6
 	move.l	pb_SysLib(a6),a6
+	cmp.w	#128,p_MixTaskPri(a3)
+	beq.b	.softint
+	call	Forbid			; The mixer is a task
+.softint
 	call	Disable
 	move.w	#INTF_AUDIO,custom+INTENA  ; Turn off ALL audio interrupts
 	addq.w	#1,p_DisableCount(a3)
@@ -1988,6 +1992,10 @@ AHIsub_Enable:
 .exit
 ;	PRINTF	0,"Count: %d",p_DisableCount(a3)
 	call	Enable
+	cmp.w	#128,p_MixTaskPri(a3)
+	beq.b	.softint
+	call	Permit
+.softint
 	popm	a3/a6
 	rts
 
@@ -2792,11 +2800,8 @@ AHIsub_Stop:
 	bra	.playchecked
 .no_dma
 
-	move.w	#DMAF_AUDIO,DMACON(a4)		;disable audio DMA
-
 	and.w	#~INTF_AUD0,p_IRQMask(a3)
 	move.w	#INTF_AUD0,INTENA(a4)
-	move.w	#INTF_AUD0,INTREQ(a4)		;Clear any waiting interrupts
 	move.l	#Interrupt_Dummy,IS_CODE+p_PlayInt(a3)
 	lea	p_PlayInt(a3),a1
 	moveq	#INTB_AUD0,d0
@@ -2824,6 +2829,9 @@ AHIsub_Stop:
 	call	Wait				;Wait until child is dead
 	clr.l	p_MixTask(a3)			;AHI_FreeAudio() stops again
 .nomixtask
+
+	move.w	#DMAF_AUDIO,DMACON(a4)		;disable audio DMA, the mixer can't enable it any more
+	move.w	#INTF_AUD0,INTREQ(a4)		;Clear any waiting interrupts
 
 	move.l	p_DMAbuffer(a3),d0
 	beq.b	.nodmamem
@@ -3457,10 +3465,12 @@ MixTask:
 	beq	.loop
 
 	pushm	a3/a5-a6
+	call	Forbid				;AHIsub_Disable() has to wait
 	move.l	p_PlaySoftInt+IS_CODE(a3),a5
 	move.l	p_PlaySoftInt+IS_DATA(a3),a1
 	jsr	(a5)
 	popm	a3/a5-a6
+	call	Permit
 
 	bra	.loop
 
