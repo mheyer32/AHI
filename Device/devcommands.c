@@ -75,6 +75,14 @@ static void UpdateMasterVolume( struct AHIDevUnit *, struct AHIBase * );
 
 #define MultFixed( a, b ) ( (unsigned long) ( ( ( (unsigned long long) a ) << 16 ) / b ) )
 
+// The volume a write request is played with. May be called from an interrupt.
+
+static Fixed
+ScaledVolume( struct AHIRequest *ioreq )
+{
+  return (Fixed) (((long long) ioreq->ahir_Volume * GetExtras(ioreq)->VolumeScale) >> 16);
+}
+
 /******************************************************************************
 ** DevBeginIO *****************************************************************
 ******************************************************************************/
@@ -1357,6 +1365,7 @@ NewWriter ( struct AHIRequest *ioreq,
         else
         {
           channel = GetExtras(otherioreq)->Channel;
+          GetExtras(ioreq)->VolumeScale = GetExtras(otherioreq)->VolumeScale;
 
           otherioreq->ahir_Link = ioreq;
           Enqueue((struct List *) &iounit->WaitingList,(struct Node *) ioreq);
@@ -1377,8 +1386,7 @@ NewWriter ( struct AHIRequest *ioreq,
               AHI_Play(iounit->AudioCtrl,
                   AHIP_BeginChannel,  channel,
                   AHIP_LoopFreq,      ioreq->ahir_Frequency,
-                  AHIP_LoopVol,       (ULONG) (((long long) ioreq->ahir_Volume *
-					GetExtras(ioreq)->VolumeScale ) >> 16),
+                  AHIP_LoopVol,       ScaledVolume(ioreq),
                   AHIP_LoopPan,       ioreq->ahir_Position,
                   AHIP_LoopSound,     GetExtras(ioreq)->Sound,
                   AHIP_LoopOffset,    ioreq->ahir_Std.io_Actual,
@@ -1529,8 +1537,7 @@ PlayRequest ( int channel,
   AHI_Play(iounit->AudioCtrl,
       AHIP_BeginChannel,  channel,
       AHIP_Freq,          ioreq->ahir_Frequency,
-      AHIP_Vol,           (ULONG) (((long long) ioreq->ahir_Volume *
-				    GetExtras(ioreq)->VolumeScale) >> 16),
+      AHIP_Vol,           ScaledVolume(ioreq),
       AHIP_Pan,           ioreq->ahir_Position,
       AHIP_Sound,         GetExtras(ioreq)->Sound,
       AHIP_Offset,        ioreq->ahir_Std.io_Actual,
@@ -1557,7 +1564,7 @@ QueueRequest ( struct AHIRequest *ioreq,
   if(ioreq)
   {
     v->QueuedSound     = GetExtras(ioreq)->Sound;
-    v->QueuedVolume    = ioreq->ahir_Volume;
+    v->QueuedVolume    = ScaledVolume(ioreq);
     v->QueuedPan       = ioreq->ahir_Position;
     v->QueuedFrequency = ioreq->ahir_Frequency;
     v->QueuedOffset    = ioreq->ahir_Std.io_Actual;
@@ -1700,6 +1707,9 @@ RemPlayers ( struct List *list,
 	// request and possibly even deallocated memory. Now AbortIO()
 	// clears ahir_Link.
 
+        // Its volume was limited by what played with the one before
+        GetExtras(ioreq->ahir_Link)->VolumeScale = 0x10000;
+
         Enqueue(list, (struct Node *) ioreq->ahir_Link);
         // We have to go through the whole procedure again, in case
         // the child is finished, too.
@@ -1786,6 +1796,7 @@ static void UpdateMasterVolume( struct AHIDevUnit *iounit,
   struct AHIRequest* ioreq1;
   struct AHIRequest* ioreq2;
   struct Library*    AHIsubBase;
+  BOOL               changed = FALSE;
 
   if(iounit->AudioCtrl == NULL) // After a failed CMD_RESET
   {
@@ -1805,8 +1816,15 @@ static void UpdateMasterVolume( struct AHIDevUnit *iounit,
     LONG  minscale = 0x10000;
 
 /*     KPrintF( "Checking id %08lx on request %08lx... ", id, ioreq1 ); */
-    
-    for(ioreq2 = (struct AHIRequest*) iounit->PlayingList.mlh_Head;
+
+    if( AHIBase->ahib_ScaleMode != AHI_SCALE_DYNAMIC_SAFE )
+    {
+      if( GetExtras(ioreq1)->VolumeScale == 0x10000 )
+      {
+        continue;
+      }
+    }
+    else for(ioreq2 = (struct AHIRequest*) iounit->PlayingList.mlh_Head;
 	ioreq2->ahir_Std.io_Message.mn_Node.ln_Succ;
 	ioreq2 = (struct AHIRequest*) ioreq2->ahir_Std.io_Message.mn_Node.ln_Succ)
     {
@@ -1814,33 +1832,24 @@ static void UpdateMasterVolume( struct AHIDevUnit *iounit,
       {
 	++c;
 
-	if( GetExtras(ioreq2) && GetExtras(ioreq2)->VolumeScale < minscale )
+	if( GetExtras(ioreq2)->VolumeScale < minscale )
 	{
 	  minscale = GetExtras(ioreq2)->VolumeScale;
 	}
+
+	if( minscale > 0x10000 / c )
+	{
+	  minscale = 0x10000 / c;
+	}
       }
     }
-    
-    if( minscale > 0x10000 / c )
-    {
-      minscale = 0x10000 / c;
-    }
 
-    switch( AHIBase->ahib_ScaleMode )
-    {
-      case AHI_SCALE_DYNAMIC_SAFE:
-	if( GetExtras(ioreq1)->VolumeScale > minscale )
-	{
-	  GetExtras(ioreq1)->VolumeScale = minscale;
-	}
-	break;
+    changed = TRUE;
 
-      case AHI_SCALE_FIXED_SAFE:
-      case AHI_SCALE_FIXED_0_DB:
-      case AHI_SCALE_FIXED_3_DB:
-      case AHI_SCALE_FIXED_6_DB:
-	GetExtras(ioreq1)->VolumeScale = 0x10000;
-	break;
+    // Those linked to it may begin before we are called again
+    for(ioreq2 = ioreq1; ioreq2 != NULL; ioreq2 = ioreq2->ahir_Link)
+    {
+      GetExtras(ioreq2)->VolumeScale = minscale;
     }
 
 /*     KPrintF( "%ld requests, maxdiv = %ld -> Vol %05lx => %05lx\n", */
@@ -1850,24 +1859,38 @@ static void UpdateMasterVolume( struct AHIDevUnit *iounit,
 
   // Now update the volume as quickly as possible ...
 
-  AHIsub_Disable((struct AHIAudioCtrlDrv *) iounit->AudioCtrl);
-  
-  for(ioreq1 = (struct AHIRequest*) iounit->PlayingList.mlh_Head;
-      ioreq1->ahir_Std.io_Message.mn_Node.ln_Succ;
-      ioreq1 = (struct AHIRequest*) ioreq1->ahir_Std.io_Message.mn_Node.ln_Succ)
+  if(changed)
   {
-    if( GetExtras(ioreq1)->Channel != NOCHANNEL )
-    {
-      AHI_SetVol( GetExtras(ioreq1)->Channel,
-		  (ULONG) (((long long) ioreq1->ahir_Volume *
-			    GetExtras(ioreq1)->VolumeScale) >> 16),
-		  ioreq1->ahir_Position,
-		  iounit->AudioCtrl,
-		  AHISF_IMM );
-    }
-  } 
+    int channel;
 
-  AHIsub_Enable((struct AHIAudioCtrlDrv *) iounit->AudioCtrl);
+    AHIsub_Disable((struct AHIAudioCtrlDrv *) iounit->AudioCtrl);
+
+    for(channel = 0; channel < iounit->Channels; channel++)
+    {
+      struct Voice *v = &iounit->Voices[channel];
+
+      if(v->PlayingRequest != NULL)
+      {
+        AHI_SetVol(channel, ScaledVolume(v->PlayingRequest),
+                   v->PlayingRequest->ahir_Position, iounit->AudioCtrl, AHISF_IMM);
+      }
+
+      // AHISF_IMM sets the volume of the next sound, too
+      if(v->NextRequest != NULL)
+      {
+        AHI_SetVol(channel, ScaledVolume(v->NextRequest),
+                   v->NextRequest->ahir_Position, iounit->AudioCtrl,
+                   v->PlayingRequest != NULL ? AHISF_NONE : AHISF_IMM);
+      }
+
+      if(v->QueuedRequest != NULL)
+      {
+        v->QueuedVolume = ScaledVolume(v->QueuedRequest);
+      }
+    }
+
+    AHIsub_Enable((struct AHIAudioCtrlDrv *) iounit->AudioCtrl);
+  }
 
   // And now the real master volume ...
 
