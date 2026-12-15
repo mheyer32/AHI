@@ -969,10 +969,15 @@ DevProc( void )
       {
         struct AHIRequest *ioreq;
 
+        // AbortIO() must find every request, at the port or in a list
+        AHIObtainSemaphore(&iounit->Lock);
+
         while((ioreq = (struct AHIRequest *) GetMsg(&iounit->Unit.unit_MsgPort)))
         {
           PerformIO(ioreq,AHIBase);
         }
+
+        AHIReleaseSemaphore(&iounit->Lock);
       }
       
       if(signals & (1L << iounit->PlaySignal))

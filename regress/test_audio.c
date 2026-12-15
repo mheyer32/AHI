@@ -264,6 +264,7 @@ static void no_timing(void)
 {
   driver &= ~AHISF_TIMING;
   alloc(TAG_IGNORE, 0, TAG_IGNORE, 0);
+  CHECK(ctrl->ac.ahiac_MaxBuffSamples == BLOCK);        /* for the driver */
   play_with_echo(BLOCK);
 }
 

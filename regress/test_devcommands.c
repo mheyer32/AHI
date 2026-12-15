@@ -44,7 +44,7 @@ const char           DevName[] = "ahi.device";
 enum MixBackend_t    MixBackend = MB_NATIVE;
 
 static int                plays, play_disabled, disabled;
-static int                fail_alloc, fail_effect, forbidden;
+static int                fail_alloc, fail_effect, forbidden, port_reads;
 static char               order[64];    /* F: FreeAudio, R: read prefs, A: AllocAudio */
 static struct Hw         *hw;           /* the only one; NULL: not allocated */
 static struct AHIUnitPrefs prefs;
@@ -71,10 +71,12 @@ ULONG SetSignal()                      { return 0; }
 void Alert() { printf("    semaphore corrupt\n"); fflush(stdout); abort(); }
 
 /* Nobody else runs: a semaphore would never come, other signals all come at
-   once, so that DevProc() starts and ends in one go. */
+   once. DevProc() gets them twice, so that its loop runs and then ends. */
 ULONG Wait(ULONG mask)
 {
-  if(mask != SIGF_SINGLE) return mask;
+  static int calls;
+
+  if(mask != SIGF_SINGLE) return calls++ & 1 ? mask : mask & ~SIGBREAKF_CTRL_F;
   printf("    blocked on the semaphore\n");
   fflush(stdout);
   abort();
@@ -86,8 +88,15 @@ void PutMsg(struct MsgPort *p, struct Message *m)
   AddTail(&p->mp_MsgList, &m->mn_Node);
 }
 
+/* Without the lock AbortIO() would miss a request that is on its way from the
+   port to a list */
 struct Message *GetMsg(struct MsgPort *p)
 {
+  if(opened && p == &opened->Unit.unit_MsgPort)
+  {
+    port_reads++;
+    CHECK(opened->Lock.ss_NestCount > 0);
+  }
   return (struct Message *) RemHead(&p->mp_MsgList);
 }
 
@@ -301,6 +310,7 @@ void AHI_UnloadSound(UWORD sound, APTR ctrl)
 void AHI_SetSound(UWORD ch, UWORD sound, ULONG offset, LONG len, APTR ctrl, ULONG flags)
 {
   valid(ctrl);
+  CHECK(sound == AHI_NOSOUND || hw->loaded[sound]);
   if(flags & AHISF_IMM) hw->eos[ch] = 1;
   _AHI_SetSound(ch, sound, offset, len, ctrl, flags, AHIBase);
 }
@@ -409,8 +419,10 @@ static void pump(void)
 
     if(s & (1 << unit->SampleSignal)) RethinkPlayers(unit, AHIBase);
 
+    AHIObtainSemaphore(&unit->Lock);
     while((ioreq = (struct AHIRequest *) GetMsg(&unit->Unit.unit_MsgPort)))
       PerformIO(ioreq, AHIBase);
+    AHIReleaseSemaphore(&unit->Lock);
 
     if(s & (1 << unit->RecordSignal))
     {
@@ -546,7 +558,7 @@ static void check_aborted(void)
   for(i = 0; i < 6; i++)
   {
     CHECK(done(all[i], IOERR_ABORTED));
-    CHECK(all[i]->nest == 2);           /* FlushUnit() and _DevAbortIO() */
+    CHECK(all[i]->nest >= 2);           /* FlushUnit() and _DevAbortIO() */
   }
   CHECK(empty());
   CHECK(live == 0);
@@ -813,6 +825,7 @@ static void open_fails(void)
 
   left = 11;
   CHECK(_DevOpen(&q, 0, 0, AHIBase) == 0);
+  CHECK(port_reads == 1);
   CHECK(base.ahib_DevUnits[0] != NULL && base.ahib_Library.lib_OpenCnt == 1);
   left = -1;
   _DevClose(&q, AHIBase);
@@ -1054,6 +1067,112 @@ static void take_channel(void)
   CHECK(done(q, AHIE_OK));
 }
 
+/* The unit process hasn't seen them yet */
+static void at_port(void)
+{
+  static const UWORD commands[] = { CMD_WRITE, CMD_READ, CMD_START, CMD_RESET };
+  struct Io *q[4], *w;
+  int i;
+
+  for(i = 0; i < 4; i++)
+  {
+    q[i] = send(commands[i], 4, NULL);
+    q[i]->r.ahir_Private[0] = 1;        /* left over from somewhere */
+    q[i]->r.ahir_Std.io_Actual = 99;
+  }
+  w = send(CMD_WRITE, 4, q[0]);
+
+  for(i = 0; i < 4; i++)
+  {
+    CHECK(_DevAbortIO(&q[i]->r, AHIBase) == 0);
+    CHECK(done(q[i], IOERR_ABORTED));
+    CHECK(q[i]->r.ahir_Std.io_Actual == 0);
+  }
+
+  pump();
+  CHECK(!unit->IsRecording && order[0] == 0);
+  mix();
+  sound_ends(0);
+  CHECK(done(w, AHIE_OK));
+  CHECK(plays == 1);
+
+  q[0] = send(CMD_WRITE, 4, NULL);
+  q[1] = send(CMD_READ, 4, NULL);
+  w = send(CMD_FLUSH, 0, NULL);
+  CHECK(done(w, AHIE_OK) && w->r.ahir_Std.io_Actual == 2);
+  CHECK(done(q[0], IOERR_ABORTED) && done(q[1], IOERR_ABORTED));
+
+  w = send(CMD_RESET, 0, NULL);         /* not the write that is sent after it */
+  check_plays();
+  CHECK(done(w, AHIE_OK));
+}
+
+/* Linked writes of 4 frames; one is aborted before that call of the mixer. The
+   first `left' of them must be played. */
+static void chain(int writes, int abort, int pass, int left)
+{
+  struct Io *q[3];
+  int i;
+
+  for(i = 0; i < writes; i++)
+  {
+    q[i] = send(CMD_WRITE, 4, i ? q[i - 1] : NULL);
+    memset(q[i]->buf, i + 1, sizeof(q[i]->buf));
+  }
+  pump();
+
+  for(i = 0; i < 8; i++)
+  {
+    if(i == pass) _DevAbortIO(&q[abort]->r, AHIBase);
+    Mix(NULL, &hw->a, out[i]);
+    pump();
+  }
+
+  for(i = 0; i < writes; i++) CHECK(done(q[i], i < left ? AHIE_OK : IOERR_ABORTED));
+  CHECK(empty() && live == 0);
+  CHECK(unit->Voices[0].QueuedOffset == FREE);
+}
+
+static void abort_linked(void)
+{
+  static const LONG silence[8][PASS * 2];
+  LONG alone[8][PASS * 2];
+  int left, pass;
+
+  for(left = 1; left < 3; left++)
+  {
+    chain(left, 0, -1, left);
+    memcpy(alone, out, sizeof(out));
+
+    for(pass = 0; pass <= left; pass++)
+    {
+      chain(3, left, pass, left);
+      CHECK(memcmp(alone, out, sizeof(out)) == 0);
+    }
+  }
+
+  /* The first one takes the others along */
+  for(pass = 0; pass < 2; pass++)
+  {
+    chain(3, 0, pass, 0);
+    CHECK(memcmp(out[pass], silence, (8 - pass) * sizeof(out[0])) == 0);
+  }
+
+  /* Another write can take the place of the aborted one */
+  for(pass = 0; pass < 2; pass++)
+  {
+    a = run(CMD_WRITE, 4);
+    play(pass);
+    b = send(CMD_WRITE, 4, a);
+    pump();
+    _DevAbortIO(&b->r, AHIBase);
+    c = send(CMD_WRITE, 4, a);
+    pump();
+    play(8);
+    CHECK(done(a, AHIE_OK) && done(b, IOERR_ABORTED) && done(c, AHIE_OK));
+  }
+}
+
 const struct Test tests[] =
 {
   { "CMD_FLUSH on an idle unit",              flush_empty },
@@ -1072,5 +1191,7 @@ const struct Test tests[] =
   { "writes without a channel",               no_channel },
   { "CMD_WRITE linked to a sound that has just ended", link_to_ended },
   { "a write takes the channel of another",   take_channel },
+  { "AbortIO() and CMD_FLUSH at the port",    at_port },
+  { "AbortIO() of linked writes",             abort_linked },
   { NULL }
 };
