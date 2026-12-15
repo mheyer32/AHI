@@ -4,9 +4,7 @@
 
    The real device.c, devcommands.c, misc.c, devsupp.c, sound.c and mixer.c run
    on the host. Here are the stand-ins for exec, dos, iffparse, the rest of AHI
-   and a driver, a unit process that runs when pump() is called, and the tests.
-   Every test has its own process, so one that hangs or crashes doesn't hide the
-   others. */
+   and a driver, a unit process that runs when pump() is called, and the tests. */
 
 #include <sanitizer/asan_interface.h>
 
@@ -18,9 +16,6 @@
 #include "misc.h"
 #include "mixer.h"
 #include "sound.h"
-
-#define CHECK(c) \
-  do { if(!(c)) { printf("    line %d: %s\n", __LINE__, #c); failed = 1; } } while(0)
 
 #define FRAMES 8                /* size of the driver's record buffer */
 #define PASS   3                /* frames that the mixer makes in one call */
@@ -48,9 +43,8 @@ struct AHIBase      *AHIBase = &base;
 const char           DevName[] = "ahi.device";
 enum MixBackend_t    MixBackend = MB_NATIVE;
 
-static int                failed, live, plays, play_disabled, disabled;
+static int                plays, play_disabled, disabled;
 static int                fail_alloc, fail_effect, forbidden;
-static int                left = -1;    /* so many got() succeed, the next one fails */
 static char               order[64];    /* F: FreeAudio, R: read prefs, A: AllocAudio */
 static struct Hw         *hw;           /* the only one; NULL: not allocated */
 static struct AHIUnitPrefs prefs;
@@ -62,62 +56,6 @@ static ULONG              signals;
 
 /*** exec *********************************************************************/
 
-void NewList(struct List *l)
-{
-  l->lh_Head = (struct Node *) &l->lh_Tail;
-  l->lh_Tail = NULL;
-  l->lh_TailPred = (struct Node *) &l->lh_Head;
-}
-
-static void insert_before(struct Node *next, struct Node *n)
-{
-  n->ln_Succ = next;
-  n->ln_Pred = next->ln_Pred;
-  n->ln_Pred->ln_Succ = n;
-  next->ln_Pred = n;
-}
-
-void AddTail(struct List *l, struct Node *n)
-{
-  insert_before((struct Node *) &l->lh_Tail, n);
-}
-
-void Enqueue(struct List *l, struct Node *n)
-{
-  struct Node *next = l->lh_Head;
-
-  while(next->ln_Succ && next->ln_Pri >= n->ln_Pri) next = next->ln_Succ;
-  insert_before(next, n);
-}
-
-void Remove(struct Node *n)
-{
-  n->ln_Pred->ln_Succ = n->ln_Succ;
-  n->ln_Succ->ln_Pred = n->ln_Pred;
-}
-
-struct Node *RemHead(struct List *l)
-{
-  struct Node *n = l->lh_Head;
-
-  if(!n->ln_Succ) return NULL;
-  Remove(n);
-  return n;
-}
-
-struct Node *RemTail(struct List *l)
-{
-  struct Node *n = l->lh_TailPred;
-
-  if(!n->ln_Pred) return NULL;
-  Remove(n);
-  return n;
-}
-
-static int got(void)                   { return left < 0 || left-- > 0; }
-
-APTR AllocVec(ULONG size, ULONG flags) { return got() ? live++, calloc(1, size) : NULL; }
-void FreeVec(APTR p)                   { if(p) live--; free(p); }
 BYTE AllocSignal(LONG n)               { return got() ? 16 + (live++ & 7) : -1; }
 void FreeSignal(LONG n)                { if(n != -1) live--; }
 
@@ -395,11 +333,6 @@ void AHI_SetVol(UWORD ch, Fixed vol, sposition pan, APTR ctrl, ULONG flags)
   _AHI_SetVol(ch, vol, pan, ctrl, flags, AHIBase);
 }
 
-struct TagItem *NextTagItem(struct TagItem **t)
-{
-  return (*t)->ti_Tag != TAG_DONE ? (*t)++ : NULL;
-}
-
 void CallHookPkt(struct Hook *h, APTR object, APTR message)
 {
   ((void (*)(struct Hook *, APTR, APTR)) h->h_SubEntry)(h, object, message);
@@ -428,7 +361,7 @@ BPTR  _DevExpunge(struct AHIBase *device) { return 0; }
 #include "device.c"             /* included for its static hook functions */
 
 /* InitUnit() and the start of DevProc() without the process */
-static void setup(void)
+void setup(void)
 {
   int i;
 
@@ -1079,46 +1012,22 @@ static void take_channel(void)
   CHECK(done(q, AHIE_OK));
 }
 
-int main(void)
+const struct Test tests[] =
 {
-  static const struct { const char *name; void (*func)(void); } tests[] =
-  {
-    { "CMD_FLUSH on an idle unit",              flush_empty },
-    { "CMD_FLUSH on a busy unit",               flush_busy },
-    { "AbortIO() of a write held by CMD_STOP",  abort_held_write },
-    { "CMD_RESET on a busy unit, new prefs",    reset_busy },
-    { "CMD_RESET without getting hardware",     reset_fails },
-    { "CMD_READ after recording has stopped",   read_after_pause },
-    { "two CMD_READs from one buffer",          two_readers },
-    { "recording stops after a short CMD_READ", short_read },
-    { "OpenDevice() fails and cleans up",       open_fails },
-    { "a sound of length 0 in a loop",          empty_loop },
-    { "a sound played at 1 Hz",                 very_slow },
-    { "CMD_WRITE of length 0",                  empty_write },
-    { "writes without a channel",               no_channel },
-    { "CMD_WRITE linked to a sound that has just ended", link_to_ended },
-    { "a write takes the channel of another",   take_channel }
-  };
-  int i, status, rc = 0;
-
-  for(i = 0; i < sizeof(tests) / sizeof(tests[0]); i++)
-  {
-    printf("%s\n", tests[i].name);
-    fflush(stdout);
-
-    if(fork() == 0)
-    {
-      alarm(5);
-      setup();
-      tests[i].func();
-      fflush(stdout);
-      _exit(failed);
-    }
-
-    wait(&status);
-    if(status) rc = 1;
-    printf("  %s\n", status == 0 ? "PASS" : WIFSIGNALED(status)
-                     && WTERMSIG(status) == SIGALRM ? "FAIL (hangs)" : "FAIL");
-  }
-  return rc;
-}
+  { "CMD_FLUSH on an idle unit",              flush_empty },
+  { "CMD_FLUSH on a busy unit",               flush_busy },
+  { "AbortIO() of a write held by CMD_STOP",  abort_held_write },
+  { "CMD_RESET on a busy unit, new prefs",    reset_busy },
+  { "CMD_RESET without getting hardware",     reset_fails },
+  { "CMD_READ after recording has stopped",   read_after_pause },
+  { "two CMD_READs from one buffer",          two_readers },
+  { "recording stops after a short CMD_READ", short_read },
+  { "OpenDevice() fails and cleans up",       open_fails },
+  { "a sound of length 0 in a loop",          empty_loop },
+  { "a sound played at 1 Hz",                 very_slow },
+  { "CMD_WRITE of length 0",                  empty_write },
+  { "writes without a channel",               no_channel },
+  { "CMD_WRITE linked to a sound that has just ended", link_to_ended },
+  { "a write takes the channel of another",   take_channel },
+  { NULL }
+};

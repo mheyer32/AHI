@@ -577,6 +577,7 @@ _AHI_LoadModeFile( UBYTE*          name,
   ULONG rc=FALSE;
   struct FileInfoBlock  *fib;
   BPTR  lock,thisdir;
+  LONG  error;
 
   if(AHIBase->ahib_DebugLevel >= AHI_DEBUG_HIGH)
   {
@@ -634,7 +635,9 @@ _AHI_LoadModeFile( UBYTE*          name,
         }
       }
 
+      error = IoErr();          // UnLock() may change it
       UnLock(lock);
+      SetIoErr(error);
     }
 
     FreeDosObject(DOS_FIB,fib);
@@ -665,6 +668,7 @@ AddModeFile ( UBYTE *filename )
     { TAG_MORE,             0 }
   };
   ULONG rc=FALSE;
+  LONG  error=ERROR_OBJECT_WRONG_TYPE;
 
   iff = AllocIFF();
 
@@ -741,6 +745,8 @@ AddModeFile ( UBYTE *filename )
               driver_base = OpenLibrary( driver_name, DriverVersion );
               if( driver_base == NULL )
               {
+                error = ERROR_INVALID_RESIDENT_LIBRARY;
+
                 if (IS_MORPHOS == 0)
                 {
                   rc = FALSE;
@@ -867,7 +873,16 @@ AddModeFile ( UBYTE *filename )
       }
       Close((BPTR) iff->iff_Stream);
     }
+    else
+    {
+      error = IoErr();
+    }
     FreeIFF(iff);
+  }
+
+  if(!rc)
+  {
+    SetIoErr(error);
   }
 
   return rc;

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Tests of ahi.device without an Amiga: run.sh [Device directory]
+# Tests of ahi.device and AddAudioModes without an Amiga: run.sh [Device directory]
+# AddAudioModes must be next to it.
 # Needs gcc -m32, the NDK headers (NDK=directory, default: Bebbo's GCC) and, in
 # the path, m68k-amigaos-gcc and vamos (amitools).
 
@@ -14,32 +15,35 @@ trap 'rm -rf "$tmp"' EXIT
 # fake.h replaces these
 mkdir "$tmp/proto" "$tmp/clib" "$tmp/devices"
 for h in config.h clib/alib_protos.h devices/timer.h proto/exec.h proto/dos.h \
-         proto/iffparse.h proto/intuition.h proto/timer.h proto/utility.h proto/ahi.h \
-         proto/ahi_sub.h
+         proto/graphics.h proto/iffparse.h proto/intuition.h proto/timer.h \
+         proto/utility.h proto/ahi.h proto/ahi_sub.h
 do
   : > "$tmp/$h"
 done
+echo '#define VERS "test"' > "$tmp/version.h"
 
-# The mixer's table of add routines, without the rest of header.c, and debug.c
-# without output
-{ echo '#include "addroutines.h"'
-  grep '^ADDFUNC\*' "$dev/header.c"
-  sed -n 's/^\(Debug_[A-Za-z]*\)(.*/void \1() {}/p' "$dev/debug.h"
-} > "$tmp/parts.c"
+# debug.c without output, and the mixer's table of add routines without the rest
+# of header.c
+sed -n 's/^\(Debug_[A-Za-z]*\)(.*/void \1() {}/p' "$dev/debug.h" > "$tmp/debug.c"
+{ echo '#include "addroutines.h"'; grep '^ADDFUNC\*' "$dev/header.c"; } > "$tmp/table.c"
 
 # The unused functions call things that fake.h doesn't have; the linker drops them,
 # but not one that has a jump table.
-gcc -m32 -std=gnu89 -g -O1 -w -fno-strict-aliasing -DWORDS_BIGENDIAN \
-    -fsanitize=address,undefined -fno-sanitize-recover=undefined \
-    -ffunction-sections -fno-jump-tables -Wl,--gc-sections \
-    -I"$tmp" -I"$dev" -I"$here/../Include/C" -idirafter "$ndk" -include "$here/fake.h" \
-    "$here/test_devcommands.c" "$dev/devcommands.c" "$dev/misc.c" "$dev/devsupp.c" \
-    "$dev/sound.c" "$dev/mixer.c" "$tmp/parts.c" "$dev/addroutines_hifi.c" \
-    "$dev/addroutines_lofi.c" "$dev/addroutines_32bit.c" "$dev/addroutines_71.c" \
-    -o "$tmp/test"
+host()
+{
+  gcc -m32 -std=gnu89 -g -O1 -w -fno-strict-aliasing -DWORDS_BIGENDIAN \
+      -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+      -ffunction-sections -fno-jump-tables -Wl,--gc-sections \
+      -I"$tmp" -I"$dev" -I"$dev/../AddAudioModes" -I"$here/../Include/C" \
+      -idirafter "$ndk" -include "$here/fake.h" \
+      "$here/fake.c" "$tmp/debug.c" "$@" -o "$tmp/test"
+  "$tmp/test" || rc=1
+}
 
 rc=0
-"$tmp/test" || rc=1
+host "$here/test_devcommands.c" "$dev/devcommands.c" "$dev/misc.c" "$dev/devsupp.c" \
+     "$dev/sound.c" "$dev/mixer.c" "$tmp/table.c" "$dev"/addroutines_*.c
+host "$here/test_modes.c" "$dev/database.c"
 
 # addroutines_68k.s has its own code for the 68060; the 68020 runs both
 mkdir "$tmp/m68k"
