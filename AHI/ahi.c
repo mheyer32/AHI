@@ -80,6 +80,7 @@ int main(int argc, char **argv) {
   struct RDArgs *rdargs = NULL;
   int i;
   char pubscreen[32];
+  char from[256];
 
   FromWorkbench = (argc == 0);
 
@@ -144,8 +145,11 @@ int main(int argc, char **argv) {
         FreeDiskObject(dobj);
       }
 
-      if((i>0)&&(*wbarg->wa_Name)) {
-        args.from = wbarg->wa_Name;
+      // The file is opened later, when its drawer isn't the current one
+      if((i>0)&&(*wbarg->wa_Name)&&
+         NameFromLock(wbarg->wa_Lock, from, sizeof(from))&&
+         AddPart(from, wbarg->wa_Name, sizeof(from))) {
+        args.from = from;
       }
 
       if(olddir != (BPTR) -1) {
