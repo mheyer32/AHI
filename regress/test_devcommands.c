@@ -169,6 +169,9 @@ void ReplyMsg(struct Message *m)
 
 /*** dos and iffparse: ENV:Sys/ahi.prefs with one unit ************************/
 
+static LONG  unit_size = sizeof(struct AHIUnitPrefs), global_size = -1;        /* of the chunks */
+static ULONG old_mode;
+
 static void note(char c) { order[strlen(order)] = c; }
 
 int  Open()            { note('R'); return 1; }
@@ -180,7 +183,14 @@ void FreeIFF()         { }
 int  PropChunk()       { return 0; }
 int  CollectionChunk() { return 0; }
 int  StopOnExit()      { return 0; }
-int  ParseIFF()        { return IFFERR_EOC; }
+
+/* The file takes some time. A program that allocates the music unit now must
+   still get the old settings. */
+int ParseIFF()
+{
+  CHECK(old_mode == 0 || (base.ahib_AudioMode == old_mode && base.ahib_Frequency == 22050));
+  return IFFERR_EOC;
+}
 
 struct IFFHandle *AllocIFF(void)
 {
@@ -190,13 +200,20 @@ struct IFFHandle *AllocIFF(void)
 
 struct StoredProperty *FindProp(struct IFFHandle *iff, LONG type, LONG id)
 {
-  return NULL;
+  static struct StoredProperty global;
+
+  if(id != ID_AHIG || global_size < 0) return NULL;
+  global.sp_Size = global_size;
+  global.sp_Data = memset(malloc(global_size), 1, global_size);
+  return &global;
 }
 
 struct CollectionItem *FindCollection(struct IFFHandle *iff, LONG type, LONG id)
 {
   static struct CollectionItem ci;
-  ci.ci_Data = &prefs;
+
+  ci.ci_Size = unit_size;
+  ci.ci_Data = memcpy((char *) malloc(unit_size + 2) + 2, &prefs, unit_size);    /* malloc(0) is 1 byte */
   return &ci;
 }
 
@@ -1173,6 +1190,62 @@ static void abort_linked(void)
   }
 }
 
+/* A request that was opened for the low-level API */
+static void no_unit(void)
+{
+  static const UWORD commands[] = { CMD_WRITE, CMD_READ, CMD_STOP, CMD_FLUSH, CMD_RESET };
+  struct Io *q;
+  int i;
+
+  for(i = 0; i < 5; i++)
+  {
+    q = calloc(1, sizeof(struct Io));
+    q->r.ahir_Std.io_Command = commands[i];
+    _DevBeginIO(&q->r, AHIBase);
+    CHECK(done(q, IOERR_NOCMD));
+
+    q->r.ahir_Std.io_Message.mn_Node.ln_Type = NT_MESSAGE;
+    CHECK(_DevAbortIO(&q->r, AHIBase) == IOERR_NOCMD);
+
+    q->r.ahir_Std.io_Flags = IOF_QUICK;
+    q->r.ahir_Std.io_Error = 0;
+    _DevBeginIO(&q->r, AHIBase);
+    CHECK(done(q, IOERR_NOCMD));        /* still one reply */
+  }
+}
+
+/* ENV:Sys/ahi.prefs for the music unit */
+static void read_prefs(void)
+{
+  base.ahib_AudioMode = old_mode = 0x1a0000;
+  base.ahib_Frequency = 22050;
+  prefs.ahiup_Unit = AHI_NO_UNIT;
+  prefs.ahiup_OutputVolume = 0x8000;
+  ReadConfig(NULL, AHIBase);
+  CHECK(base.ahib_AudioMode == 0x20002 && base.ahib_Frequency == 27429);
+  CHECK(base.ahib_OutputVolume == 0x8000 && base.ahib_InputGain == 0);
+  old_mode = 0;
+
+  /* Chunks that end too early */
+  unit_size = offsetof(struct AHIUnitPrefs, ahiup_InputGain);
+  global_size = 1;
+  ReadConfig(NULL, AHIBase);
+  CHECK(base.ahib_AudioMode == 0x20002 && base.ahib_Frequency == 27429);
+  CHECK(base.ahib_OutputVolume == 0x10000 && base.ahib_InputGain == 0x10000);
+  CHECK(base.ahib_DebugLevel == 0);
+
+  unit_size = 0;
+  global_size = 2;
+  ReadConfig(NULL, AHIBase);
+  CHECK(base.ahib_AudioMode == AHI_INVALID_ID && base.ahib_Frequency == 10000);
+  CHECK(base.ahib_DebugLevel == 1);
+
+  /* A unit that isn't in the file */
+  unit_size = sizeof(struct AHIUnitPrefs);
+  ReadConfig(unit, AHIBase);
+  CHECK(unit->AudioMode == AHI_INVALID_ID && unit->Channels == 4 && unit->Output == ~0);
+}
+
 const struct Test tests[] =
 {
   { "CMD_FLUSH on an idle unit",              flush_empty },
@@ -1193,5 +1266,7 @@ const struct Test tests[] =
   { "a write takes the channel of another",   take_channel },
   { "AbortIO() and CMD_FLUSH at the port",    at_port },
   { "AbortIO() of linked writes",             abort_linked },
+  { "AHI_NO_UNIT has no commands",            no_unit },
+  { "ahi.prefs for the music unit",           read_prefs },
   { NULL }
 };

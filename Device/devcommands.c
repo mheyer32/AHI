@@ -93,6 +93,17 @@ _DevBeginIO( struct AHIRequest* ioreq,
 
   ioreq->ahir_Std.io_Message.mn_Node.ln_Type = NT_MESSAGE;
 
+  if(ioreq->ahir_Std.io_Unit == NULL && ioreq->ahir_Std.io_Command != NSCMD_DEVICEQUERY)
+  {
+    // Opened with AHI_NO_UNIT, for the low-level functions only
+    ioreq->ahir_Std.io_Error = IOERR_NOCMD;
+    if( ! (ioreq->ahir_Std.io_Flags & IOF_QUICK))
+    {
+      ReplyMsg(&ioreq->ahir_Std.io_Message);
+    }
+    return;
+  }
+
   switch(ioreq->ahir_Std.io_Command)
   {
 
@@ -141,6 +152,11 @@ _DevAbortIO( struct AHIRequest* ioreq,
   }
 
   iounit = (struct AHIDevUnit *) ioreq->ahir_Std.io_Unit;
+
+  if(iounit == NULL)
+  {
+    return IOERR_NOCMD;         // AHI_NO_UNIT
+  }
 
   AHIObtainSemaphore(&iounit->Lock);
 
