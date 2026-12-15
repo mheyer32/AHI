@@ -3,13 +3,25 @@
 	xdef	_AllocAudio
 	xdef	_MinBufferLength
 	xdef	_MixTaskPri
+	xdef	_MixTask
+	xdef	_Input
+	xdef	_Start
+	xdef	_Stop
 
 	include	"paula_audio.a"
 
 _AllocAudio:
 	bra.l	AHIsub_AllocAudio
+_Start:
+	bra.l	AHIsub_Start
+_Stop:
+	bra.l	AHIsub_Stop
 
 _MinBufferLength:
 	dc.w	p_MinBufferLength
 _MixTaskPri:
 	dc.w	p_MixTaskPri
+_MixTask:
+	dc.w	p_MixTask
+_Input:
+	dc.w	p_Input

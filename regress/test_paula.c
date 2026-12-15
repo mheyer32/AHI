@@ -1,5 +1,5 @@
-/* The real AHIsub_AllocAudio() of paula.audio, in a 14 bit mode, with stand-ins
-   for the libraries it calls.
+/* The real AHIsub_AllocAudio(), AHIsub_Start() and AHIsub_Stop() of paula.audio,
+   with stand-ins for the libraries they call.
 
    run.sh links this with test_paula.a and runs it under vamos, which ignores
    the writes to the hardware. */
@@ -16,9 +16,11 @@
 
 #define REG(reg, arg) arg __asm(#reg)
 
-extern const UWORD MinBufferLength, MixTaskPri;         /* offsets */
+extern const UWORD MinBufferLength, MixTaskPri, MixTask, Input; /* offsets */
 extern ULONG AllocAudio(REG(a1, struct TagItem *tags), REG(a2, struct AHIAudioCtrlDrv *ctrl),
                         REG(a6, void *base));
+extern ULONG Start(REG(d0, ULONG flags), REG(a2, struct AHIAudioCtrlDrv *ctrl), REG(a6, void *base));
+extern void  Stop(REG(d0, ULONG flags), REG(a2, struct AHIAudioCtrlDrv *ctrl), REG(a6, void *base));
 
 #define VECTORS 160
 
@@ -28,7 +30,7 @@ struct library
   UBYTE base[sizeof(struct GfxBase)];                   /* the largest one */
 };
 
-static struct library sys, gfx, util, dos, intui;
+static struct library sys, gfx, util, dos, intui, misc, driver;
 
 static struct                                           /* paulaBase */
 {
@@ -39,11 +41,15 @@ static struct                                           /* paulaBase */
   void *gfx, *util, *dos, *intui, *timer, *misc, *card;
   ULONG audiofreq;
   void *lock;
-} base;
+} *const base = (void *) driver.base;
 
 static const char      *name, *value;                   /* the only variable */
 static struct ViewPort *asked;
-static int              asks, locks;
+static int              asks, locks, waits;
+static const char      *owners[4];                      /* of the parallel and serial port */
+static int              bits14 = TRUE;                  /* the mode */
+static struct AHIAudioCtrlDrv *ctrl;
+static UBYTE           *paula;                          /* its struct paula */
 
 static void missing(void)
 {
@@ -97,6 +103,20 @@ static ULONG my_GetVPModeID(REG(a0, struct ViewPort *vp))
   return 0x40000000;                                    /* a graphics card */
 }
 
+static ULONG my_Wait(REG(d0, ULONG signals))
+{
+  waits++;
+  return signals;
+}
+
+static const char *my_AllocMiscResource(REG(d0, ULONG unit), REG(a1, const char *who))
+{
+  const char *owner = owners[unit];
+
+  if(!owner) owners[unit] = who;
+  return owner;
+}
+
 static void make(struct library *lib)
 {
   int i;
@@ -116,20 +136,20 @@ static void set(struct library *lib, int lvo, void *func)
 /* A field of struct paula, as long as it is */
 static LONG alloc(const char *var, const char *val, UWORD offset, int size)
 {
-  static struct TagItem tags[] = { { AHIDB_UserBase + 0, TRUE }, { TAG_DONE } };  /* 14 bit */
-  struct AHIAudioCtrlDrv *ctrl = calloc(1, sizeof(struct AHIAudioCtrlDrv));
-  UBYTE *paula;
+  static struct TagItem tags[] = { { AHIDB_UserBase + 0 }, { TAG_DONE } };  /* 14 bit */
 
+  ctrl = calloc(1, sizeof(struct AHIAudioCtrlDrv));
+  tags[0].ti_Data = bits14;
   name = var;
   value = val;
   asked = NULL;
   asks = 0;
-  base.lock = NULL;
+  base->lock = NULL;
 
   ctrl->ahiac_Flags    = AHIACF_STEREO;
   ctrl->ahiac_MixFreq  = 27429;
   ctrl->ahiac_Channels = 32;
-  if((AllocAudio(tags, ctrl, &base) & AHISF_ERROR) || locks != 0) return -999;
+  if((AllocAudio(tags, ctrl, base) & AHISF_ERROR) || locks != 0) return -999;
 
   paula = ctrl->ahiac_DriverData;
   return size == 2 ? *(WORD *) (paula + offset) : *(LONG *) (paula + offset);
@@ -143,6 +163,26 @@ static LONG buffer(const char *val)
 static LONG priority(const char *val)
 {
   return alloc("AHIpaulaMixTaskPri", val, MixTaskPri, 2);
+}
+
+/* AHI_ControlAudio() stops, and AHI_FreeAudio() again */
+static int stop_twice(void)
+{
+  if(priority("0") != 0) return 0;
+  *(void **) (paula + MixTask) = &sys;                  /* any address */
+  Stop(AHISF_PLAY, ctrl, base);
+  Stop(AHISF_PLAY | AHISF_RECORD, ctrl, base);
+  return waits == 1;
+}
+
+static int record_twice(void)
+{
+  bits14 = FALSE;
+  if(priority("128") != 128) return 0;
+  *(UWORD *) (paula + Input) = 2;                       /* Clarity */
+  if(Start(AHISF_RECORD, ctrl, base) != AHIE_OK) return 0;
+  Stop(AHISF_RECORD, ctrl, base);
+  return Start(AHISF_RECORD, ctrl, base) == AHIE_OK;
 }
 
 static int rc = 0;
@@ -163,7 +203,11 @@ int main(void)
   set(&sys, 138, nothing);                              /* Permit */
   set(&sys, 162, nothing);                              /* SetIntVector */
   set(&sys, 294, one);                                  /* FindTask */
+  set(&sys, 306, nothing);                              /* SetSignal */
+  set(&sys, 318, my_Wait);
+  set(&sys, 324, nothing);                              /* Signal */
   set(&sys, 684, my_AllocVec);
+  set(&sys, 690, nothing);                              /* FreeVec */
   make(&util);
   set(&util, 36, my_GetTagData);
   set(&util, 156, my_UDivMod32);
@@ -176,13 +220,18 @@ int main(void)
   make(&gfx);
   set(&gfx, 792, my_GetVPModeID);
   ((struct GfxBase *) gfx.base)->ChipRevBits0 = 0xff;   /* AGA */
+  make(&misc);
+  set(&misc, 6, my_AllocMiscResource);
+  make(&driver);
+  set(&driver, 66, Stop);                               /* called by AHIsub_Start() */
 
-  base.sys       = sys.base;
-  base.gfx       = gfx.base;
-  base.util      = util.base;
-  base.dos       = dos.base;
-  base.intui     = intui.base;
-  base.audiofreq = 3546895;
+  base->sys       = sys.base;
+  base->gfx       = gfx.base;
+  base->util      = util.base;
+  base->dos       = dos.base;
+  base->intui     = intui.base;
+  base->misc      = misc.base;
+  base->audiofreq = 3546895;
 
   report("no screen is open", buffer("0") == 0 && asks == 0);
 
@@ -193,5 +242,7 @@ int main(void)
                                                     && buffer("65535") == 65535 && buffer("800") == 800);
   report("variable without a number", priority("abc") == 128 && priority("") == 128
                                       && priority("-5") == -5 && priority("0") == 0);
+  report("the mixer task ends once", stop_twice());
+  report("Clarity records again", record_twice());
   return rc;
 }

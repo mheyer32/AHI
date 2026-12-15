@@ -5164,6 +5164,7 @@ AHIsub_SetSound:
 	lea	p_Channels(a3),a0
 	add.l	d0,a0
 
+	move.l	p_Sounds(a3),a1
 	cmp.w	#AHI_NOSOUND,d1
 	bne	.sound_ok
 	moveq	#0,d2
@@ -5173,7 +5174,6 @@ AHIsub_SetSound:
 .sound_ok
 
 	mulu.w	#sound_SIZEOF,d1
-	move.l	p_Sounds(a3),a1
 	add.l	d1,a1
 
 	tst.l	d3
