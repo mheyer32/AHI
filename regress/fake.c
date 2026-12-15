@@ -64,7 +64,12 @@ struct Node *RemTail(struct List *l)
 
 int got(void)                          { return left < 0 || left-- > 0; }
 
-APTR AllocVec(ULONG size, ULONG flags) { return got() ? live++, calloc(1, size) : NULL; }
+/* Nobody has a gigabyte */
+APTR AllocVec(ULONG size, ULONG flags)
+{
+  return size < 1 << 30 && got() ? live++, calloc(1, size) : NULL;
+}
+
 void FreeVec(APTR p)                   { if(p) live--; free(p); }
 void CopyMem(APTR from, APTR to, ULONG size) { memcpy(to, from, size); }
 

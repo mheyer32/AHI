@@ -1725,10 +1725,6 @@ Mix( struct Hook*             unused_Hook,
 
       if(audioctrl->ac.ahiac_Flags & AHIACF_POSTPROC)
       {
-        /*** AHIET_MASTERVOLUME ***/
-
-        DoMasterVolume(dst, audioctrl);
-
         /*
         ** When AHIACB_POSTPROC is set, the dry data shall be placed
         ** immediate after the wet data. This is done by modifying the
@@ -1743,6 +1739,13 @@ Mix( struct Hook*             unused_Hook,
     }
     else
     {
+      if(audioctrl->ac.ahiac_Flags & AHIACF_POSTPROC)
+      {
+        /*** AHIET_MASTERVOLUME of the dry data; the wet data gets it last ***/
+
+        DoMasterVolume(dst, audioctrl);
+      }
+
       break; /* while(TRUE) */
     }
   } // while(TRUE)

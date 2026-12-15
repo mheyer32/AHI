@@ -5,6 +5,7 @@
    and a driver, whose buffer has exactly the size that AHI tells it. */
 
 #include "ahi_def.h"
+#include "addroutines.h"
 #include "audioctrl.h"
 #include "dsp.h"
 #include "header.h"
@@ -105,9 +106,24 @@ ULONG AHIsub_Start(ULONG flags, struct AHIAudioCtrlDrv *a)
 
 void AHIsub_Stop()                     { free(buffer); buffer = NULL; }
 void AHIsub_FreeAudio()                { }
-void AHIsub_Update()                   { }
+
+static int updates, on_disable;
+
+void AHIsub_Update()                   { updates++; }
 ULONG AHIsub_HardwareControl()         { return 0; }
-void AHIsub_Disable()                  { }
+
+/* What the mixer had if it ran right before this: every channel */
+void AHIsub_Disable()
+{
+  struct AHIChannelData *cd;
+  int i = 0;
+
+  if(!on_disable) return;
+  for(cd = ctrl->ahiac_WetList; cd; cd = cd->cd_Succ) i++;
+  for(cd = ctrl->ahiac_DryList; cd; cd = cd->cd_Succ) i++;
+  CHECK(i == ctrl->ac.ahiac_Channels);
+}
+
 void AHIsub_Enable()                   { }
 ULONG AHIsub_SetVol()                  { return AHIS_UNKNOWN; }
 ULONG AHIsub_SetFreq()                 { return AHIS_UNKNOWN; }
@@ -517,6 +533,143 @@ static void indexes(void)
   CHECK(attr(AHIDB_InputArg, 0, AHIDB_Input, text) && strcmp(text, "Default") == 0);
 }
 
+/* The sound that follows continues from the last sample of this one */
+static void last_sample(void)
+{
+  APTR  data;
+  LONG *l;
+  int   i;
+
+  alloc(TAG_IGNORE, 0, TAG_IGNORE, 0);
+  cd = ctrl->ahiac_ChannelDatas;
+  data = load(0, AHIST_S16S, 100);
+  for(i = 0; i < 200; i++) ((WORD *) data)[i] = i + 1;
+  l = load(1, AHIST_L7_1, 100);
+  for(i = 0; i < 800; i++) l[i] = (i + 1) << 16;
+  set_freq(RATE, AHISF_IMM);
+  control(AHIC_Play, TRUE);
+
+  /* Frames 99 to 50 */
+  _AHI_SetSound(0, 0, 99, -50, ctrl, AHISF_IMM, AHIBase);
+  set_sound(AHI_NOSOUND, AHISF_NONE);
+  play(1);
+  CHECK(cd->cd_StartPointL == 101 && cd->cd_StartPointR == 102);
+
+  set_sound(1, AHISF_IMM);
+  set_sound(AHI_NOSOUND, AHISF_NONE);
+  play(1);
+  CHECK(cd->cd_StartPointL == 793 && cd->cd_StartPointR == 794);
+  CHECK(cd->cd_StartPointRL == 795 && cd->cd_StartPointLFE == 800);
+
+  /* But one that starts at once doesn't */
+  set_sound(1, AHISF_IMM);
+  CHECK(cd->cd_StartPointL == 0 && cd->cd_StartPointLFE == 0);
+
+  alloc(AHIA_AntiClickSamples, 32, TAG_IGNORE, 0);
+  load(0, AHIST_L7_1, 5000);
+  load(1, AHIST_L7_1, 5000);
+  start();
+  for(i = 0; i < 16; i++) (&cd->cd_StartPointL)[i] = 1;
+  set_sound(1, AHISF_IMM);
+  play(1);
+  CHECK(nothing_waits() && cd->cd_StartPointL == 0 && cd->cd_StartPointLFE == 0);
+}
+
+/* Halfway between the lowest and the highest sample is 0, in both directions */
+static void far_apart(void)
+{
+  static ADDFUNC **const forward[] =
+  {
+    &AddLongMonoPtr, &AddLongStereoPtr, &AddLongsMonoPtr, &AddLongsStereoPtr,
+    &Add71MonoPtr, &Add71StereoPtr, &AddLong71Ptr, &AddLongs71Ptr, &Add7171Ptr, NULL
+  };
+  static ADDFUNC **const backward[] =
+  {
+    &AddLongMonoBPtr, &AddLongStereoBPtr, &AddLongsMonoBPtr, &AddLongsStereoBPtr,
+    &Add71MonoBPtr, &Add71StereoBPtr, &AddLong71BPtr, &AddLongs71BPtr, &Add7171BPtr, NULL
+  };
+  int i, j, b;
+
+  for(b = 0; b < 2; b++)
+  {
+    for(i = 0; (b ? backward : forward)[i]; i++)
+    {
+      LONG    src[16 * 8], dst[16 * 8] = { 0 }, points[16] = { 0 };
+      LONG   *end = dst;
+      Fixed64 offset = b ? 0x8ffffffffLL : 0;
+
+      /* All the channels of a frame are the same, also if it has 1 or 2 */
+      for(j = 0; j < 16 * 8; j++)
+      {
+        int frame = i < 2 || i == 6 ? j : i < 4 || i == 7 ? j / 2 : j / 8;
+        src[j] = frame & 1 ? 0x7fffffff : 0x80000000;
+      }
+
+      (*(b ? backward : forward)[i])(4, 0x4000, 0x4000, &points[0], &points[2], src, (void **) &end,
+                                     b ? 8 : 0, 0x80000000LL, &offset, FALSE);
+      j = (end - dst) / 4;                                      /* of one output frame */
+      CHECK(j == 1 || j == 2 || j == 8);
+      CHECK(abs(dst[2 * j]) > 0x1fff0000 && abs(dst[3 * j]) < 4);
+    }
+  }
+}
+
+static void leave_mask(void)
+{
+  struct { ULONG effect; UWORD channels; UBYTE mask[4]; } mask =
+      { AHIET_DSPMASK, 4, { AHIEDM_WET, AHIEDM_DRY, AHIEDM_WET, AHIEDM_DRY } };
+
+  alloc(TAG_IGNORE, 0, TAG_IGNORE, 0);
+  on_disable = TRUE;
+  AHI_SetEffect(&mask, ctrl);
+  cancel(AHIET_DSPMASK);
+  AHIsub_Disable();
+  CHECK(ctrl->ahiac_DryList == NULL);
+}
+
+static void record_too(void)
+{
+  alloc(TAG_IGNORE, 0, TAG_IGNORE, 0);
+  control(AHIC_Play, TRUE);
+  CHECK(updates == 0);
+  AHI_ControlAudio(ctrl, AHIA_PlayerFreq, 60, AHIC_Record, TRUE, TAG_DONE);
+  CHECK(updates == 1);
+}
+
+/* A driver that adds its own effects to the first half of the buffer. Both
+   halves have the master volume. */
+static void wet_and_dry(void)
+{
+  struct { ULONG effect; UWORD channels; UBYTE mask[4]; } mask =
+      { AHIET_DSPMASK, 4, { AHIEDM_WET, AHIEDM_DRY, AHIEDM_DRY, AHIEDM_DRY } };
+  struct AHIEffMasterVolume volume = { AHIET_MASTERVOLUME, 0x8000 };
+  LONG loud[2];
+  int  i, n;
+
+  driver |= AHISF_CANPOSTPROCESS;
+  alloc(TAG_IGNORE, 0, TAG_IGNORE, 0);
+  load(0, AHIST_M16S, 5000);
+  AHI_SetEffect(&mask, ctrl);
+  n = ctrl->ac.ahiac_BuffSamples * 2;
+
+  for(i = 0; i < 2; i++)
+  {
+    _AHI_SetFreq(i, RATE, ctrl, AHISF_IMM, AHIBase);
+    _AHI_SetVol(i, 0x10000, 0x8000, ctrl, AHISF_IMM, AHIBase);
+    _AHI_SetSound(i, 0, 0, 0, ctrl, AHISF_IMM, AHIBase);
+  }
+  control(AHIC_Play, TRUE);
+  play(1);
+  loud[0] = buffer[n - 1];
+  loud[1] = buffer[2 * n - 1];
+  CHECK(loud[0] > 0x10000 && loud[0] == loud[1]);
+
+  AHI_SetEffect(&volume, ctrl);
+  play(1);
+  CHECK(abs(buffer[n - 1] - loud[0] / 2) < 0x1000);
+  CHECK(abs(buffer[2 * n - 1] - loud[1] / 2) < 0x1000);
+}
+
 static void long_name(void)
 {
   char name[300] = "";
@@ -540,6 +693,11 @@ const struct Test tests[] =
   { "a sound starts before the frequency changes", freq_waits },
   { "the volume changes before a sound starts", sound_waits },
   { "AHI_GetAudioAttrs() with any index",     indexes },
+  { "the next sound starts at the last sample", last_sample },
+  { "32 bit samples far apart",               far_apart },
+  { "channels leave the DSP mask",            leave_mask },
+  { "AHIC_Record after a change",             record_too },
+  { "wet and dry data in two buffers",        wet_and_dry },
   { "a driver with a long name",              long_name },
   { NULL }
 };
