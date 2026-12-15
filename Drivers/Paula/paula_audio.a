@@ -5732,6 +5732,11 @@ DMA_HandleInt:
 
 .set_dmalength
 	lsr.l	d2,d0				; Calc. destination samples
+	moveq	#2,d3
+	cmp.l	d3,d0
+	bhs.b	.length
+	move.l	d3,d0				; At least one word: AUDxLEN = 0 plays 65536
+.length
 	move.l	d0,d3
 	lsr.l	#1,d3				; # of words, round to lower
 	move.w	d3,ch_DMALength(a5)
