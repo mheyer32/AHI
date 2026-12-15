@@ -21,7 +21,7 @@ ULONG CallHookPkt(struct Hook *hook, APTR object, APTR buffer);
 static struct { char name[16]; LONG pos, size; int byte; } files[3];    /* 0 is no file */
 static char  contents[3][1 << 20];
 static LONG  room;
-static int   opened, is_pipe, refused;
+static int   opened, is_pipe, refused, forbidden;
 
 BPTR Open(const char *name, LONG mode)
 {
@@ -45,6 +45,7 @@ LONG Write(BPTR file, const void *data, LONG length)
   LONG more = files[file].pos + length - files[file].size;
   LONG lost = more > room ? more - room : 0;
 
+  CHECK(!forbidden);                   /* it waits for the disk */
   if(more > 0)
   {
     files[file].size += more - lost;
@@ -75,19 +76,29 @@ static struct AHIAudioCtrlDrv *ctrl;
 static struct FilesaveData     data;
 static int passes;                     /* until the driver stops the process */
 static int mixed;                      /* samples */
+static int block;                      /* sample frames */
 
 BYTE  AllocSignal(LONG n)              { return 20; }
 void  FreeSignal(LONG n)               { }
 void  Signal(struct Task *task, ULONG signals) { }
-void  Forbid(void)                     { }
+void  Forbid(void)                     { forbidden++; }
 ULONG SetSignal(ULONG new, ULONG mask) { return passes-- > 0 ? 0 : 1 << 20; }
+
+/* Now the program can run, and sets AHIA_PlayerFreq */
+void Permit(void)
+{
+  forbidden--;
+  ctrl->ahiac_BuffSamples = 1;
+}
 
 /* The samples are 1, 2, 3 ..., in the bits that the file gets */
 ULONG CallHookPkt(struct Hook *hook, APTR object, APTR buffer)
 {
-  int i, n = ctrl->ahiac_BuffSamples * (ctrl->ahiac_Flags & AHIACF_STEREO ? 2 : 1);
+  int i, n = block * (ctrl->ahiac_Flags & AHIACF_STEREO ? 2 : 1);
   int shift = data.fs_Format == FORMAT_8SVX ? 8 : 0;
 
+  CHECK(forbidden);                    /* AHIsub_Disable() is nothing but Forbid() */
+  ctrl->ahiac_BuffSamples = block;
   if(buffer)
   {
     for(i = 0; i < n; i++) ((WORD *) buffer)[i] = ++mixed << shift;
@@ -109,14 +120,14 @@ static void run(int format, int stereo, int frequency, int samples, int times, L
   static struct Task          task;
   static struct FileRequester req = { .fr_File = "file", .fr_Drawer = "" };
 
-  opened = requesters = mixed = refused = 0;
+  opened = requesters = mixed = refused = forbidden = 0;
   memset(files, 0, sizeof(files));
   memset(contents, 0, sizeof(contents));
   passes = times;
   room = space;
 
   ctrl->ahiac_MixFreq = frequency;
-  ctrl->ahiac_BuffSamples = samples;
+  block = samples;
   ctrl->ahiac_Flags = stereo ? AHIACF_STEREO : 0;
   data.fs_Format = format;
   data.fs_FileReq = &req;
@@ -128,6 +139,7 @@ static void run(int format, int stereo, int frequency, int samples, int times, L
   task.tc_UserData = ctrl;
   exec.ThisTask = &task;
   PlaySlave(&exec);
+  CHECK(forbidden == 1);               /* until the process is gone */
 }
 
 /* Compares the header with the contents and returns the sample frames */

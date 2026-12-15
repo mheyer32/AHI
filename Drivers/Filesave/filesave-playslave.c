@@ -331,10 +331,12 @@ static void PlaySlave( struct ExecBase* SysBase )
       break;
     }
 
+    Forbid();   // AHIsub_Disable() has to wait
     CallHookPkt(AudioCtrl->ahiac_PlayerFunc, AudioCtrl, NULL);
     CallHookPkt(AudioCtrl->ahiac_MixerFunc, AudioCtrl, dd->fs_MixBuffer);
 
     samplesAdd = AudioCtrl->ahiac_BuffSamples;
+    Permit();
     samples    = samplesAdd;
 
     if(AudioCtrl->ahiac_Flags & AHIACF_STEREO)
