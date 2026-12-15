@@ -201,9 +201,11 @@ quit:
     if(file)
       Close(file);
   }
-  CurrentDir(cd);
   if(lock)
+  {
+    CurrentDir(cd);
     UnLock(lock);
+  }
 
   Forbid();
   dd->fs_RecSlaveTask = NULL;

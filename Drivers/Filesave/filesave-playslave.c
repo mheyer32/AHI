@@ -234,6 +234,7 @@ static void PlaySlave( struct ExecBase* SysBase )
   LONG maxVolume = 0;
   ULONG signals, i, samplesAdd =0, samples = 0, length = 0;
   ULONG offset = 0, bytesInBuffer = 0, samplesWritten = 0, bytesWritten = 0;
+  LONG headerEnd, fileSize;
 
   /* Note that in OS4, we cannot call FindTask(NULL) here, since IExec
    * is inside AHIsubBase! */
@@ -241,9 +242,9 @@ static void PlaySlave( struct ExecBase* SysBase )
   AHIsubBase   = (struct DriverBase*) dd->fs_AHIsubBase;
   FilesaveBase = (struct FilesaveBase*) AHIsubBase;
 
-// We cannot handle stereo 8SVXs!
+// We cannot handle stereo 8SVXs, and their samplesPerSec has only 16 bits!
   if( (dd->fs_Format == FORMAT_8SVX) &&
-      (AudioCtrl->ahiac_Flags & AHIACF_STEREO) )
+      ((AudioCtrl->ahiac_Flags & AHIACF_STEREO) || AudioCtrl->ahiac_MixFreq > 65535) )
   {
     goto quit;
   }
@@ -317,6 +318,8 @@ static void PlaySlave( struct ExecBase* SysBase )
       break;
   }
 
+  headerEnd = Seek(file, 0, OFFSET_CURRENT);
+
   // Everything set up. Tell Master we're alive and healthy.
   Signal((struct Task *)dd->fs_MasterTask,1L<<dd->fs_MasterSignal);
 
@@ -360,15 +363,12 @@ static void PlaySlave( struct ExecBase* SysBase )
 
     if(offset+samples >= dd->fs_SaveBufferSize)
     {
-      if((ULONG) Write(file, dd->fs_SaveBuffer, bytesInBuffer) != bytesInBuffer)
+      if((ULONG) Write(file, dd->fs_SaveBuffer, bytesInBuffer) != bytesInBuffer
+         || (file2 != 0
+             && (ULONG) Write(file2, dd->fs_SaveBuffer2, bytesInBuffer) != bytesInBuffer))
       {
+        bytesInBuffer = 0;  // Not once more
         break;
-      }
-      if(file2 != 0) {
-        if((ULONG) Write(file2, dd->fs_SaveBuffer2, bytesInBuffer) != bytesInBuffer)
-        {
-          break;
-        }
       }
       offset = 0;
       bytesInBuffer = 0;
@@ -521,16 +521,38 @@ static void PlaySlave( struct ExecBase* SysBase )
     Write(file2, dd->fs_SaveBuffer2, bytesInBuffer);
   }
 
+  if(bytesWritten & 1)
+    Write(file, "", 1);   // Pad to even
+
+  // If the disk is full, the header must tell what is in the file (the shorter one)
+  Seek(file, 0, OFFSET_END);
+  fileSize = Seek(file, 0, OFFSET_BEGINNING);
+  if(file2 != 0)
+  {
+    LONG fileSize2;
+
+    Seek(file2, 0, OFFSET_END);
+    fileSize2 = Seek(file2, 0, OFFSET_BEGINNING);
+    if(fileSize2 < fileSize)
+      fileSize = fileSize2;
+  }
+
+  if(headerEnd >= 0 && fileSize >= headerEnd && (ULONG) (fileSize - headerEnd) < bytesWritten)
+  {
+    ULONG bytesPerSample = bytesWritten / samplesWritten;
+
+    samplesWritten = ((fileSize - headerEnd) / bytesPerSample) & ~1;
+    bytesWritten   = samplesWritten * bytesPerSample;
+    maxVolume      = 0;   // Rendering did not finish
+  }
+
   switch(dd->fs_Format)
   {
     case FORMAT_8SVX:
-      EIGHTSVXheader.FORMsize = htobe_long(sizeof(EIGHTSVXheader)-8+bytesWritten);
+      EIGHTSVXheader.FORMsize = htobe_long(sizeof(EIGHTSVXheader)-8+bytesWritten+(bytesWritten&1));
       EIGHTSVXheader.VHDRchunk.oneShotHiSamples = htobe_long(samplesWritten);
       EIGHTSVXheader.VHDRchunk.samplesPerSec = htobe_short(AudioCtrl->ahiac_MixFreq);
       EIGHTSVXheader.BODYsize = htobe_long(bytesWritten);
-      if(bytesWritten & 1)
-        FPutC(file,'\0');   // Pad to even
-      Seek(file,0,OFFSET_BEGINNING);
       Write(file,&EIGHTSVXheader,sizeof EIGHTSVXheader);
       break;
 
@@ -540,7 +562,6 @@ static void PlaySlave( struct ExecBase* SysBase )
       AIFFheader.COMMchunk.numSampleFrames = htobe_long(samplesWritten);
       ulong2extended(AudioCtrl->ahiac_MixFreq,&AIFFheader.COMMchunk.sampleRate);
       AIFFheader.SSNDsize = htobe_long(sizeof(SampledSoundHeader)+bytesWritten);
-      Seek(file,0,OFFSET_BEGINNING);
       Write(file,&AIFFheader,sizeof AIFFheader);
       break;
 
@@ -550,7 +571,6 @@ static void PlaySlave( struct ExecBase* SysBase )
       AIFCheader.COMMchunk.numSampleFrames = htobe_long(samplesWritten);
       ulong2extended(AudioCtrl->ahiac_MixFreq,&AIFCheader.COMMchunk.sampleRate);
       AIFCheader.SSNDsize = htobe_long(sizeof(SampledSoundHeader)+bytesWritten);
-      Seek(file,0,OFFSET_BEGINNING);
       Write(file,&AIFCheader,sizeof AIFCheader);
       break;
 
@@ -568,12 +588,10 @@ static void PlaySlave( struct ExecBase* SysBase )
         S16header.S16F_PAN = htobe_long(S16_PAN_LEFT);
       }
 
-      Seek(file, 0, OFFSET_BEGINNING);
       Write(file, &S16header, sizeof S16header);
       if(file2 != 0)
       {
         S16header.S16F_PAN = htobe_long(S16_PAN_RIGHT);
-        Seek(file2,0,OFFSET_BEGINNING);
         Write(file2, &S16header, sizeof S16header);
       }
       break;   
@@ -592,7 +610,6 @@ static void PlaySlave( struct ExecBase* SysBase )
       WAVEheader.FORMATchunk.avgBytesPerSec = htole_long( AudioCtrl->ahiac_MixFreq * block_align );
       WAVEheader.FORMATchunk.blockAlign     = htole_short( block_align );
       WAVEheader.DATAsize                   = htole_long( bytesWritten );
-      Seek(file,0,OFFSET_BEGINNING);
       Write(file,&WAVEheader,sizeof WAVEheader);
       break;
     }
