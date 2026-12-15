@@ -1,0 +1,15 @@
+; The parts of paula.audio that test_paula.c looks at
+
+	xdef	_AllocAudio
+	xdef	_MinBufferLength
+	xdef	_MixTaskPri
+
+	include	"paula_audio.a"
+
+_AllocAudio:
+	bra.l	AHIsub_AllocAudio
+
+_MinBufferLength:
+	dc.w	p_MinBufferLength
+_MixTaskPri:
+	dc.w	p_MixTaskPri

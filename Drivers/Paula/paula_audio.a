@@ -666,7 +666,10 @@ GetVarInt:
 	clr.l	-(sp)
 	move.l	sp,d2
 	call	StrToLong
-	move.l	(sp)+,d5
+	move.l	(sp)+,d1
+	tst.l	d0				;-1 (V39) or 0: not a number
+	ble.b	.gotvar
+	move.l	d1,d5
 .gotvar
 	addq.l	#8,sp
 
@@ -985,6 +988,10 @@ AHIsub_AllocAudio:
 	moveq	#0,d0				;Default
 	lea	bufferVar(pc),a0
 	bsr	GetVarInt
+	cmp.l	#65535,d0			;AUDxLEN is at most 128 KB
+	bls.b	.bufferok
+	moveq	#0,d0
+.bufferok
 	move.l	d0,p_MinBufferLength(a3)
 
 * Check if we should swap left & right channels
