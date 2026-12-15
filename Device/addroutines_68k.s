@@ -363,8 +363,6 @@ _AddByteMono:
 
 _AddLofiByteMono:
 	prelude
-	asr.l	#8,d1
-	asr.l	#8,d2
 
 	tst.w	(StopAtZero,sp)
 	bne.b	1f
@@ -392,7 +390,8 @@ _AddLofiByteMono:
 6:	/* .lastpoint_checkedZ */
 	move.l	d7,a5				/* update lastsample */
 
-	muls.w	d1,d7
+	muls.l	d1,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 
 	subq.l	#1,d0
@@ -404,10 +403,11 @@ _AddLofiByteMono:
 	addx.l	d5,d3
 2:	/* .first_sample */
 	move.b	(0,a0,d3.l),d7
-	ext.w	d7
+	extb.l	d7
 
-	muls.w	d1,d7
- 	add.w	d7,(a1)+
+	muls.l	d1,d7
+	asr.l	#8,d7
+	add.w	d7,(a1)+
 	
 	subq.l	#1,d0
 	bne.b	0b
@@ -589,8 +589,6 @@ _AddBytesMono:
 
 _AddLofiBytesMono:
 	prelude
-	asr.l	#8,d1
-	asr.l	#8,d2
 
 	tst.w	(StopAtZero,sp)
 	bne.b	1f
@@ -638,10 +636,12 @@ _AddLofiBytesMono:
 	move.l	a4,a6				/* update lastsample */
 
 	move.l	a3,d7
-	muls.w	d1,d7
+	muls.l	d1,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)
 	move.l	a4,d7
-	muls.w	d2,d7
+	muls.l	d2,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 
 	subq.l	#1,d0
@@ -661,10 +661,12 @@ _AddLofiBytesMono:
 	move.w	d7,a4				/* sign extend */
 
 	move.l	a3,d7
-	muls.w	d1,d7
+	muls.l	d1,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)
 	move.l	a4,d7
-	muls.w	d2,d7
+	muls.l	d2,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 	
 	subq.l	#1,d0
@@ -802,8 +804,6 @@ _AddByteStereo:
 
 _AddLofiByteStereo:
 	prelude
-	asr.l	#8,d1
-	asr.l	#8,d2
 
 	tst.w	(StopAtZero,sp)
 	bne.b	1f
@@ -835,10 +835,12 @@ _AddLofiByteStereo:
 	move.l	a3,a5				/* update lastsample */
 
 	move.l	a3,d7
-	muls.w	d1,d7
+	muls.l	d1,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 	move.l	a3,d7
-	muls.w	d2,d7
+	muls.l	d2,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 
 	subq.l	#1,d0
@@ -855,10 +857,12 @@ _AddLofiByteStereo:
 	move.w	d7,a3				/* sign extend */
 
 	move.l	a3,d7
-	muls.w	d1,d7
+	muls.l	d1,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 	move.l	a3,d7
-	muls.w	d2,d7
+	muls.l	d2,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 	
 	subq.l	#1,d0
@@ -1041,8 +1045,6 @@ _AddBytesStereo:
 
 _AddLofiBytesStereo:
 	prelude
-	asr.l	#8,d1
-	asr.l	#8,d2
 
 	tst.w	(StopAtZero,sp)
 	bne.b	1f
@@ -1090,10 +1092,12 @@ _AddLofiBytesStereo:
 	move.l	a4,a6				/* update lastsample */
 
 	move.l	a3,d7
-	muls.w	d1,d7
+	muls.l	d1,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 	move.l	a4,d7
-	muls.w	d2,d7
+	muls.l	d2,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 
 	subq.l	#1,d0
@@ -1113,10 +1117,12 @@ _AddLofiBytesStereo:
 	move.w	d7,a4				/* sign extend */
 
 	move.l	a3,d7
-	muls.w	d1,d7
+	muls.l	d1,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 	move.l	a4,d7
-	muls.w	d2,d7
+	muls.l	d2,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 	
 	subq.l	#1,d0
@@ -2074,8 +2080,6 @@ _AddByteMonoB:
 
 _AddLofiByteMonoB:
 	prelude
-	asr.l	#8,d1
-	asr.l	#8,d2
 	neg.w	d4
 
 	tst.w	(StopAtZero,sp)
@@ -2104,7 +2108,8 @@ _AddLofiByteMonoB:
 6:	/* .lastpoint_checkedZ */
 	move.l	d7,a5				/* update lastsample */
 
-	muls.w	d1,d7
+	muls.l	d1,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 
 	subq.l	#1,d0
@@ -2116,9 +2121,10 @@ _AddLofiByteMonoB:
 	subx.l	d5,d3
 2:	/* .first_sample */
 	move.b	(0,a0,d3.l),d7
-	ext.w	d7
+	extb.l	d7
 
-	muls.w	d1,d7
+	muls.l	d1,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 
 	subq.l	#1,d0
@@ -2304,8 +2310,6 @@ _AddBytesMonoB:
 
 _AddLofiBytesMonoB:
 	prelude
-	asr.l	#8,d1
-	asr.l	#8,d2
 	neg.w	d4
 
 	tst.w	(StopAtZero,sp)
@@ -2354,10 +2358,12 @@ _AddLofiBytesMonoB:
 	move.l	a4,a6				/* update lastsample */
 
 	move.l	a3,d7
-	muls.w	d1,d7
+	muls.l	d1,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)
 	move.l	a4,d7
-	muls.w	d2,d7
+	muls.l	d2,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 
 	subq.l	#1,d0
@@ -2377,10 +2383,12 @@ _AddLofiBytesMonoB:
 	move.w	d7,a4				/* sign extend */
 
 	move.l	a3,d7
-	muls.w	d1,d7
+	muls.l	d1,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)
 	move.l	a4,d7
-	muls.w	d2,d7
+	muls.l	d2,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 	
 	subq.l	#1,d0
@@ -2521,8 +2529,6 @@ _AddByteStereoB:
 
 _AddLofiByteStereoB:
 	prelude
-	asr.l	#8,d1
-	asr.l	#8,d2
 	neg.w	d4
 
 	tst.w	(StopAtZero,sp)
@@ -2539,7 +2545,7 @@ _AddLofiByteStereoB:
 	subx.l	d5,d3
 1:	/* .first_sampleZ */
 	move.b	(0,a0,d3.l),d7
-	ext.w	d7
+	extb.l	d7
 	move.w	d7,a3				/* sign extend */
 
 	tst.l	a5
@@ -2554,10 +2560,12 @@ _AddLofiByteStereoB:
 6:	/* .lastpoint_checkedZ */
 	move.l	a3,a5				/* update lastsample */
 
-	muls.w	d1,d7
+	muls.l	d1,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 	move.l	a3,d7
-	muls.w	d2,d7
+	muls.l	d2,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 
 	subq.l	#1,d0
@@ -2569,13 +2577,15 @@ _AddLofiByteStereoB:
 	subx.l	d5,d3
 2:	/* .first_sample */
 	move.b	(0,a0,d3.l),d7
-	ext.w	d7
+	extb.l	d7
 	move.w	d7,a3				/* sign extend */
 
-	muls.w	d1,d7
+	muls.l	d1,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 	move.l	a3,d7
-	muls.w	d2,d7
+	muls.l	d2,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 	
 	subq.l	#1,d0
@@ -2761,8 +2771,6 @@ _AddBytesStereoB:
 
 _AddLofiBytesStereoB:
 	prelude
-	asr.l	#8,d1
-	asr.l	#8,d2
 	neg.w	d4
 
 	tst.w	(StopAtZero,sp)
@@ -2811,10 +2819,12 @@ _AddLofiBytesStereoB:
 	move.l	a4,a6				/* update lastsample */
 
 	move.l	a3,d7
-	muls.w	d1,d7
+	muls.l	d1,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 	move.l	a4,d7
-	muls.w	d2,d7
+	muls.l	d2,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 
 	subq.l	#1,d0
@@ -2834,10 +2844,12 @@ _AddLofiBytesStereoB:
 	move.w	d7,a4				/* sign extend */
 
 	move.l	a3,d7
-	muls.w	d1,d7
+	muls.l	d1,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 	move.l	a4,d7
-	muls.w	d2,d7
+	muls.l	d2,d7
+	asr.l	#8,d7
 	add.w	d7,(a1)+
 	
 	subq.l	#1,d0
