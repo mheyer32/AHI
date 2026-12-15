@@ -838,6 +838,10 @@ AHIsub_AllocAudio:
 	beq	.error_nopaula
 	move.l	d0,a3
 
+* Save the filter state, AHIsub_FreeAudio() restores it after an error, too
+	btst	#1,$bfe001
+	seq	p_Filter(a3)
+
 * Initialize some fields...
 	st	p_TimerDev(a3)
 	st	p_audiodev(a3)
@@ -1180,10 +1184,6 @@ AHIsub_AllocAudio:
 	bsr	calcperiod
 	move.l	d0,ahiac_MixFreq(a2)		;store actual freq
 .skipfrequpdate
-
-* Save the filter state
-	btst	#1,$bfe001
-	seq	p_Filter(a3)
 
 * Check the AHIpaulaFilterFreq variable.
 * If the mixing frequency is higher than this one, set disable the filter,
