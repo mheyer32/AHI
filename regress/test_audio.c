@@ -132,7 +132,8 @@ ULONG AHIsub_SetEffect()               { return AHIS_UNKNOWN; }
 ULONG AHIsub_LoadSound()               { return AHIS_UNKNOWN; }
 ULONG AHIsub_UnloadSound()             { return AHIS_UNKNOWN; }
 
-/* Drivers use the arguments as indexes without a check. This one has no inputs. */
+/* Drivers use the arguments as indexes without a check. This one has no inputs, and
+   like paula.audio it can return the index of a frequency that is too high. */
 LONG AHIsub_GetAttr(ULONG attribute, LONG arg, LONG def)
 {
   static const ULONG frequencies[] = { 8000, 22050, 44100 };
@@ -142,6 +143,7 @@ LONG AHIsub_GetAttr(ULONG attribute, LONG arg, LONG def)
   {
     case AHIDB_Frequencies: return 3;
     case AHIDB_Frequency:   return frequencies[arg];
+    case AHIDB_Index:       return arg / 10000;
     case AHIDB_Outputs:     return 2;
     case AHIDB_Output:      return (LONG) outputs[arg];
   }
@@ -527,6 +529,8 @@ static void indexes(void)
   CHECK(attr(AHIDB_FrequencyArg, 3, AHIDB_Frequency, &freq) && freq == 1);
   CHECK(attr(AHIDB_FrequencyArg, ~0, AHIDB_Frequency, &freq) && freq == 1);
   CHECK(attr(AHIDB_FrequencyArg, 2, AHIDB_Frequency, &freq) && freq == 44100);
+  CHECK(attr(AHIDB_IndexArg, 10000, AHIDB_Index, &freq) && freq == 1);
+  CHECK(attr(AHIDB_IndexArg, 48000, AHIDB_Index, &freq) && freq == 2);
   CHECK(attr(AHIDB_OutputArg, 2, AHIDB_Output, text) && strcmp(text, "old") == 0);
   CHECK(attr(AHIDB_OutputArg, 1, AHIDB_Output, text) && strcmp(text, "Speaker") == 0);
   CHECK(attr(AHIDB_InputArg, 1, AHIDB_Input, text) && strcmp(text, "Speaker") == 0);

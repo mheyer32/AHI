@@ -523,6 +523,10 @@ _AHI_GetAudioAttrsA( ULONG                    id,
               break;
             case AHIDB_Index:
               *ptr=AHIsub_GetAttr(tag1->ti_Tag,GetTagData(AHIDB_IndexArg,0,tags),0,dbtags,audioctrl);
+              // paula.audio can have fewer frequencies than it searches
+              arg=AHIsub_GetAttr(AHIDB_Frequencies,0,1,dbtags,audioctrl)-1;
+              if(*ptr > arg)
+                *ptr=arg;
               break;
             case AHIDB_MaxPlaySamples:
               *ptr=AHIsub_GetAttr(tag1->ti_Tag,0,audioctrl->ahiac_MaxBuffSamples,dbtags,audioctrl);
