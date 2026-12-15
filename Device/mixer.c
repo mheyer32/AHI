@@ -1353,8 +1353,7 @@ Mix( struct Hook*             unused_Hook,
 
               cd->cd_SoundOK       = cd->cd_DelayedSoundOK;
 
-              cd->cd_StartPointL   = 0;
-              cd->cd_StartPointR   = 0;
+              memset( &cd->cd_StartPointL, 0, ( CD_LFE + 2 ) * sizeof (LONG) );
 
               cd->cd_Offset        = cd->cd_DelayedOffset;
               cd->cd_FirstOffsetI  = cd->cd_DelayedFirstOffsetI;
@@ -1513,7 +1512,7 @@ Mix( struct Hook*             unused_Hook,
 	    BOOL  empty = !(cd->cd_Type & AHIST_BW)
 	                  && lo + 1 == (ULONG) cd->cd_FirstOffsetI;
 
-	    if( !empty ) switch( cd->cd_Type ) {
+	    if( !empty ) switch( cd->cd_Type & ~AHIST_BW ) {
 
 	      case AHIST_M8S:
 		cd->cd_StartPointL = ((BYTE*) cd->cd_DataStart)[ lo ] << 8;
@@ -1541,6 +1540,19 @@ Mix( struct Hook*             unused_Hook,
 		cd->cd_StartPointL = ((LONG*) cd->cd_DataStart)[ lo*2+0 ] >> 16;
 		cd->cd_StartPointR = ((LONG*) cd->cd_DataStart)[ lo*2+1 ] >> 16;
 		break;
+
+	      case AHIST_L7_1:
+	      {
+		LONG *last = (LONG*) cd->cd_DataStart + lo*8;
+		int   i;
+
+		// cd_StartPoint#? and cd_TempStartPoint#? take turns
+		for( i = 0; i < 8; i++ )
+		{
+		  (&cd->cd_StartPointL)[ i*2 ] = last[ i ] >> 16;
+		}
+		break;
+	      }
 	    }
             }
 

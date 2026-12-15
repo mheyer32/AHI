@@ -31,6 +31,7 @@
 #undef  __NOGLOBALIFACE__
 #include <proto/ahi_sub.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "ahi_def.h"
 #include "debug.h"
@@ -570,8 +571,7 @@ _AHI_SetSound ( UWORD                    channel,
           ( cd->cd_AntiClickCount == 0 ) ||
            !cd->cd_FreqOK || !cd->cd_SoundOK )
       {
-        cd->cd_StartPointL   = 0;
-        cd->cd_StartPointR   = 0;
+        memset( &cd->cd_StartPointL, 0, ( CD_LFE + 2 ) * sizeof (LONG) );
 
         cd->cd_Offset        = cd->cd_DelayedOffset;
         cd->cd_FirstOffsetI  = cd->cd_DelayedFirstOffsetI;
