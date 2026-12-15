@@ -1198,6 +1198,11 @@ FillReadBuffer ( struct AHIRequest *ioreq,
   {
     oldaddress = ioreq->ahir_Std.io_Data;
 
+    if(ioreq->ahir_Std.io_Offset > iounit->RecordSize)  // The user's value
+    {
+      ioreq->ahir_Std.io_Offset = 0;
+    }
+
     length = (ioreq->ahir_Std.io_Length - ioreq->ahir_Std.io_Actual)
              / AHI_SampleFrameSize(ioreq->ahir_Type);
 

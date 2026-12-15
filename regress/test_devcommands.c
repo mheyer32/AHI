@@ -7,6 +7,7 @@
    and a driver, a unit process that runs when pump() is called, and the tests. */
 
 #include <sanitizer/asan_interface.h>
+#include <ucontext.h>
 
 #include "ahi_def.h"
 #include "device.h"
@@ -61,8 +62,8 @@ void FreeSignal(LONG n)                { if(n != -1) live--; }
 
 struct Task *FindTask(APTR name)       { return me; }
 int  SetTaskPri()                      { return 0; }
-void Disable()                         { }
-void Enable()                          { }
+void Disable()                         { disabled++; }
+void Enable()                          { disabled--; }
 void Forbid()                          { forbidden = 1; }
 void ObtainSemaphore()                 { }
 void ReleaseSemaphore()                { }
@@ -431,8 +432,7 @@ static void pump(void)
   me = &process.pr_Task;
   do
   {
-    s = signals;
-    signals = 0;
+    s = __sync_lock_test_and_set(&signals, 0);  /* one instruction, for trap() */
 
     if(s & (1 << unit->SampleSignal)) RethinkPlayers(unit, AHIBase);
 
@@ -767,6 +767,12 @@ static void two_readers(void)
   CHECK(done(q1, AHIE_OK) && done(q2, AHIE_OK));
   CHECK(q1->r.ahir_Std.io_Actual == 16 && q2->r.ahir_Std.io_Actual == 16);
   CHECK(memcmp(q1->buf, samples, 16) == 0 && memcmp(q2->buf, samples, 16) == 0);
+
+  q1 = send(CMD_READ, 4, NULL);         /* a place behind the buffer */
+  q1->r.ahir_Std.io_Offset = FRAMES * 4 + 4;
+  pump();
+  CHECK(done(q1, AHIE_OK));
+  CHECK(memcmp(q1->buf, samples, 16) == 0);
 }
 
 static void short_read(void)
@@ -1063,6 +1069,7 @@ static void take_channel(void)
 {
   struct Io *q;
   struct AHIRequest *req;
+  Fixed volume;
 
   base.ahib_ScaleMode = AHI_SCALE_DYNAMIC_SAFE;
   busy();
@@ -1071,15 +1078,20 @@ static void take_channel(void)
   req = &q->r;
   a->r.ahir_Private[1] = b->r.ahir_Private[1] = req->ahir_Private[1] = 1;
   req->ahir_Std.io_Message.mn_Node.ln_Pri = 1;
+  req->ahir_Volume = 0x8000;
   pump();
 
   CHECK(plays == 3);                    /* a, b, and q instead of b */
   CHECK(GetExtras(req)->VolumeScale == 0x8000);
 
-  mix();
-  pump();
   _DevAbortIO(&c->r, AHIBase);          /* it has nothing to do with q */
   CHECK(done(c, IOERR_ABORTED));
+
+  volume = hw->cd[1].cd_VolumeLeft;
+  sound_ends(0);
+  CHECK(plays == 4);                    /* b is back at once, on channel 0 */
+  CHECK(hw->cd[1].cd_VolumeLeft == volume);
+
   sound_ends(1);
   CHECK(done(q, AHIE_OK));
 }
@@ -1190,6 +1202,205 @@ static void abort_linked(void)
   }
 }
 
+/* The driver's interrupt between any two instructions: the CPU traps after each
+   one, and after so many of them it comes */
+static int steps;
+
+static void trap(int sig, siginfo_t *info, void *context)
+{
+  if(disabled || steps-- > 0) return;
+  ((ucontext_t *) context)->uc_mcontext.gregs[REG_EFL] &= ~0x100;       /* no more */
+  tick();
+  Mix(NULL, &hw->a, out[0]);
+}
+
+static struct Io *abort_this;
+
+static void step(void)
+{
+  __asm__("pushfl; orl $0x100,(%%esp); popfl" ::: "cc", "memory");
+  if(abort_this) _DevAbortIO(&abort_this->r, AHIBase);
+  pump();
+  __asm__("pushfl; andl $~0x100,(%%esp); popfl" ::: "cc", "memory");
+}
+
+/* So many writes, each linked to the last, then so many calls of the mixer, then
+   one more write that the unit process gets with the interrupt: linked to the
+   last one or, with a higher priority, to take the channel of the others, alone or
+   with another one linked to it. Or one of them is aborted. */
+enum { LINK = -1, TAKE_ALONE = -2, TAKE = -3 };
+
+static void race(int writes, int passes, int what)
+{
+  struct sigaction action = { .sa_sigaction = trap, .sa_flags = SA_SIGINFO };
+  struct Io *q[8], *other;
+  int i, n;
+
+  sigaction(SIGTRAP, &action, NULL);
+  alarm(60);
+
+  for(n = 0, steps = -1; steps < 0; n++)
+  {
+    other = what < LINK ? send(CMD_WRITE, 8, NULL) : NULL;
+    for(i = 0; i < writes; i++) q[i] = send(CMD_WRITE, 4, i ? q[i - 1] : NULL);
+    pump();
+    play(passes);
+
+    abort_this = what >= 0 ? q[what] : NULL;
+    if(what < 0)
+    {
+      q[i] = send(CMD_WRITE, 4, what == LINK ? q[i - 1] : NULL);
+      if(what < LINK) q[i]->r.ahir_Std.io_Message.mn_Node.ln_Pri = 1;
+      i++;
+      if(what == TAKE)
+      {
+        q[i] = send(CMD_WRITE, 4, q[i - 1]);
+        i++;
+      }
+    }
+
+    steps = n;
+    step();
+    play(8);
+    play(8);
+
+    while(i-- > 0) CHECK(q[i]->replies == 1 && (what >= 0 || done(q[i], AHIE_OK)));
+    CHECK(!other || done(other, AHIE_OK));
+    CHECK(empty() && live == 0);
+    CHECK(unit->Voices[0].QueuedOffset == FREE && unit->Voices[1].QueuedOffset == FREE);
+    if(failed)
+    {
+      printf("    %d writes, %d passes, %d: after %d instructions\n", writes, passes, what, n);
+      return;
+    }
+  }
+  CHECK(n > 100);                       /* or it didn't trap */
+}
+
+static void interrupted_link(void)
+{
+  int writes, passes;
+
+  for(writes = 1; writes < 4; writes++)
+  {
+    for(passes = 0; passes < 3 && !failed; passes++) race(writes, passes, LINK);
+  }
+}
+
+static void interrupted_take(void)
+{
+  int passes;
+
+  for(passes = 0; passes < 3 && !failed; passes++) race(2, passes, TAKE_ALONE);
+  for(passes = 0; passes < 3 && !failed; passes++) race(2, passes, TAKE);
+}
+
+static void interrupted_abort(void)
+{
+  int i, passes;
+
+  for(i = 0; i < 3; i++)
+  {
+    for(passes = 0; passes < 3 && !failed; passes++) race(3, passes, i);
+  }
+}
+
+/* A linked write starts with its own volume and position */
+static void check_volume(struct Io *q, Fixed scale)
+{
+  Fixed v = q->r.ahir_Volume * (long long) scale >> 16;
+
+  CHECK(hw->cd[0].cd_VolumeLeft  == (v >> 1) * ((0x10000 - q->r.ahir_Position) >> 1) >> 14);
+  CHECK(hw->cd[0].cd_VolumeRight == (v >> 1) * (q->r.ahir_Position >> 1) >> 14);
+}
+
+static void linked_volume(void)
+{
+  static const int modes[] = { AHI_SCALE_FIXED_0_DB, AHI_SCALE_DYNAMIC_SAFE };
+  struct Io *q[5];
+  int i, j, seen;
+
+  for(i = 0; i < 2; i++)
+  {
+    base.ahib_ScaleMode = modes[i];
+    q[0] = send(CMD_WRITE, 4, NULL);
+    q[1] = send(CMD_WRITE, 4, q[0]);
+    q[2] = send(CMD_WRITE, 8, q[1]);
+    q[3] = send(CMD_WRITE, 8, NULL);
+    q[4] = send(CMD_WRITE, 4, NULL);    /* no channel */
+    q[1]->r.ahir_Volume   = 0x8000;
+    q[1]->r.ahir_Position = 0x4000;
+    q[2]->r.ahir_Volume   = 0xc000;
+    q[2]->r.ahir_Position = 0x10000;
+    for(j = 0; j < 5; j++) q[j]->r.ahir_Private[1] = 1;         /* from one program */
+    pump();
+
+    _DevAbortIO(&q[4]->r, AHIBase);     /* sets the volumes again */
+
+    for(j = seen = 0; j < 8; j++)
+    {
+      struct AHIRequest *last = unit->Voices[0].PlayingRequest;
+
+      Mix(NULL, &hw->a, out[j]);
+      if(last && last != unit->Voices[0].PlayingRequest && unit->Voices[0].PlayingRequest)
+      {
+        check_volume(q[++seen], i ? 0x8000 : 0x10000);
+      }
+      pump();
+    }
+    CHECK(seen == 2);
+    for(j = 0; j < 4; j++) CHECK(done(q[j], AHIE_OK));
+  }
+
+  /* When the other one has ended, the next linked write is louder again */
+  q[0] = send(CMD_WRITE, 4, NULL);
+  q[1] = send(CMD_WRITE, 8, q[0]);
+  q[2] = send(CMD_WRITE, 1, NULL);
+  for(j = 0; j < 3; j++) q[j]->r.ahir_Private[1] = 1;
+  pump();
+  play(1);
+  check_volume(q[0], 0x8000);
+  play(1);
+  check_volume(q[1], 0x10000);
+  play(8);
+
+  /* Three start before the unit process wakes up */
+  for(j = 0; j < 4; j++) q[j] = send(CMD_WRITE, j == 1 || j == 2 ? 1 : 4, j ? q[j - 1] : NULL);
+  q[4] = send(CMD_WRITE, 8, NULL);
+  q[3]->r.ahir_Volume = 0xc000;
+  for(j = 0; j < 5; j++) q[j]->r.ahir_Private[1] = 1;
+  pump();
+  Mix(NULL, &hw->a, out[0]);
+  check_volume(q[0], 0x8000);
+  Mix(NULL, &hw->a, out[0]);
+  Mix(NULL, &hw->a, out[0]);
+  check_volume(q[3], 0x8000);
+  pump();
+  play(8);
+
+  /* Linked to one that plays already; then the volumes are set again, or not */
+  for(i = 0; i < 2; i++)
+  {
+    for(j = 0; j < 2; j++) q[j] = send(CMD_WRITE, 8, NULL);
+    for(j = 0; j < 2; j++) q[j]->r.ahir_Private[1] = 1;
+    pump();
+    play(1);
+    q[2] = send(CMD_WRITE, 8, q[0]);
+    q[3] = send(CMD_WRITE, 4, NULL);    /* no channel */
+    q[2]->r.ahir_Volume   = 0xc000;
+    q[2]->r.ahir_Position = 0x10000;
+    for(j = 2; j < 4; j++) q[j]->r.ahir_Private[1] = 1;
+    pump();
+    if(i) _DevAbortIO(&q[3]->r, AHIBase);
+    check_volume(q[0], 0x8000);
+    Mix(NULL, &hw->a, out[0]);
+    Mix(NULL, &hw->a, out[0]);
+    check_volume(q[2], 0x8000);
+    pump();
+    play(8);
+  }
+}
+
 /* A request that was opened for the low-level API */
 static void no_unit(void)
 {
@@ -1248,6 +1459,12 @@ static void read_prefs(void)
 
 const struct Test tests[] =
 {
+#ifdef RACE
+  { "an interrupt while a write is linked",   interrupted_link },
+  { "an interrupt while a channel is taken",  interrupted_take },
+  { "an interrupt during AbortIO()",          interrupted_abort },
+  { NULL },
+#endif
   { "CMD_FLUSH on an idle unit",              flush_empty },
   { "CMD_FLUSH on a busy unit",               flush_busy },
   { "AbortIO() of a write held by CMD_STOP",  abort_held_write },
@@ -1266,6 +1483,7 @@ const struct Test tests[] =
   { "a write takes the channel of another",   take_channel },
   { "AbortIO() and CMD_FLUSH at the port",    at_port },
   { "AbortIO() of linked writes",             abort_linked },
+  { "the volume of linked writes",            linked_volume },
   { "AHI_NO_UNIT has no commands",            no_unit },
   { "ahi.prefs for the music unit",           read_prefs },
   { NULL }
