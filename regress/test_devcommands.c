@@ -1,0 +1,704 @@
+/* CMD_FLUSH, CMD_RESET, AbortIO(), CMD_STOP/CMD_START and CMD_READ on one unit.
+
+   The real device.c, devcommands.c, misc.c and devsupp.c run on the host. Here
+   are the stand-ins for exec, dos, iffparse, AHI and a driver, a unit process
+   that runs when pump() is called, and the tests. Every test has its own
+   process, so one that hangs or crashes doesn't hide the others. */
+
+#include "ahi_def.h"
+#include "device.h"
+#include "devcommands.h"
+#include "header.h"
+#include "misc.h"
+
+#define CHECK(c) \
+  do { if(!(c)) { printf("    line %d: %s\n", __LINE__, #c); failed = 1; } } while(0)
+
+#define FRAMES 8                /* size of the driver's record buffer */
+
+struct Io
+{
+  struct AHIRequest r;          /* must be first */
+  int               replies;
+  int               nest;       /* Lock nesting when it was replied */
+  WORD              buf[FRAMES * 4];
+};
+
+struct Hw                       /* what AHI_AllocAudio() returns */
+{
+  struct AHIPrivAudioCtrl a;
+  int   channels, recording;
+  WORD *rec;
+  char  eos[8], loaded[MAXSOUNDS];
+};
+
+static struct AHIBase base;
+struct AHIBase      *AHIBase = &base;
+const char           DevName[] = "ahi.device";
+enum MixBackend_t    MixBackend = MB_NATIVE;
+
+static int                failed, live, plays, play_disabled, disabled;
+static int                fail_alloc, fail_effect;
+static char               order[64];    /* F: FreeAudio, R: read prefs, A: AllocAudio */
+static struct Hw         *hw;           /* the only one; NULL: not allocated */
+static struct AHIUnitPrefs prefs;
+static struct AHIDevUnit *unit;
+static struct Task        client, process, *me = &client;
+static struct List        replied;
+static ULONG              signals;
+
+/*** exec *********************************************************************/
+
+void NewList(struct List *l)
+{
+  l->lh_Head = (struct Node *) &l->lh_Tail;
+  l->lh_Tail = NULL;
+  l->lh_TailPred = (struct Node *) &l->lh_Head;
+}
+
+static void insert_before(struct Node *next, struct Node *n)
+{
+  n->ln_Succ = next;
+  n->ln_Pred = next->ln_Pred;
+  n->ln_Pred->ln_Succ = n;
+  next->ln_Pred = n;
+}
+
+void AddTail(struct List *l, struct Node *n)
+{
+  insert_before((struct Node *) &l->lh_Tail, n);
+}
+
+void Enqueue(struct List *l, struct Node *n)
+{
+  struct Node *next = l->lh_Head;
+
+  while(next->ln_Succ && next->ln_Pri >= n->ln_Pri) next = next->ln_Succ;
+  insert_before(next, n);
+}
+
+void Remove(struct Node *n)
+{
+  n->ln_Pred->ln_Succ = n->ln_Succ;
+  n->ln_Succ->ln_Pred = n->ln_Pred;
+}
+
+struct Node *RemHead(struct List *l)
+{
+  struct Node *n = l->lh_Head;
+
+  if(!n->ln_Succ) return NULL;
+  Remove(n);
+  return n;
+}
+
+struct Node *RemTail(struct List *l)
+{
+  struct Node *n = l->lh_TailPred;
+
+  if(!n->ln_Pred) return NULL;
+  Remove(n);
+  return n;
+}
+
+APTR AllocVec(ULONG size, ULONG flags) { live++; return calloc(1, size); }
+void FreeVec(APTR p)                   { if(p) live--; free(p); }
+
+struct Task *FindTask(APTR name)       { return me; }
+int  SetTaskPri()                      { return 0; }
+void Disable()                         { }
+void Enable()                          { }
+void Signal(struct Task *t, ULONG s)   { signals |= s; }
+int  Wait()  { printf("    blocked on the semaphore\n"); fflush(stdout); abort(); }
+void Alert() { printf("    semaphore corrupt\n"); fflush(stdout); abort(); }
+
+void PutMsg(struct MsgPort *p, struct Message *m)
+{
+  m->mn_Node.ln_Type = NT_MESSAGE;
+  AddTail(&p->mp_MsgList, &m->mn_Node);
+}
+
+struct Message *GetMsg(struct MsgPort *p)
+{
+  return (struct Message *) RemHead(&p->mp_MsgList);
+}
+
+void ReplyMsg(struct Message *m)
+{
+  struct Io *q = (struct Io *) m;
+
+  q->replies++;
+  q->nest = unit->Lock.ss_NestCount;
+  m->mn_Node.ln_Type = NT_REPLYMSG;
+  AddTail(&replied, &m->mn_Node);
+}
+
+/*** dos and iffparse: ENV:Sys/ahi.prefs with one unit ************************/
+
+static void note(char c) { order[strlen(order)] = c; }
+
+int  Open()            { note('R'); return 1; }
+void Close()           { }
+void InitIFFasDOS()    { }
+int  OpenIFF()         { return 0; }
+void CloseIFF()        { }
+void FreeIFF()         { }
+int  PropChunk()       { return 0; }
+int  CollectionChunk() { return 0; }
+int  StopOnExit()      { return 0; }
+int  ParseIFF()        { return IFFERR_EOC; }
+
+struct IFFHandle *AllocIFF(void)
+{
+  static struct IFFHandle iff;
+  return &iff;
+}
+
+struct StoredProperty *FindProp(struct IFFHandle *iff, LONG type, LONG id)
+{
+  return NULL;
+}
+
+struct CollectionItem *FindCollection(struct IFFHandle *iff, LONG type, LONG id)
+{
+  static struct CollectionItem ci;
+  ci.ci_Data = &prefs;
+  return &ci;
+}
+
+/*** AHI and the driver *******************************************************/
+
+/* Every call must be for the hardware that is allocated now */
+static void valid(APTR ctrl)
+{
+  if(ctrl == NULL || ctrl != hw)
+  {
+    printf("    AHI called with AudioCtrl %p, not %p\n", ctrl, hw);
+    fflush(stdout);
+    abort();
+  }
+}
+
+struct AHIAudioCtrl *AHI_AllocAudioA(struct TagItem *t)
+{
+  static struct Library sublib;
+
+  note('A');
+  CHECK(hw == NULL);
+  if(fail_alloc) return NULL;
+
+  hw = calloc(1, sizeof(struct Hw));
+  hw->a.ahiac_SubLib = &sublib;
+
+  for(; t->ti_Tag != TAG_DONE; t++)
+  {
+    if(t->ti_Tag == AHIA_Channels) hw->channels = t->ti_Data;
+    if(t->ti_Tag == AHIA_AudioID)  CHECK(t->ti_Data == prefs.ahiup_AudioMode);
+    if(t->ti_Tag == AHIA_MixFreq)  CHECK(t->ti_Data == prefs.ahiup_Frequency);
+  }
+  return (struct AHIAudioCtrl *) hw;
+}
+
+void AHI_FreeAudio(APTR ctrl)
+{
+  int i;
+
+  valid(ctrl);
+  note('F');
+  for(i = 0; i < MAXSOUNDS; i++) CHECK(!hw->loaded[i]);
+  free(hw->rec);
+  free(hw);
+  hw = NULL;
+}
+
+void AHI_GetAudioAttrsA(ULONG id, APTR ctrl, struct TagItem *t)
+{
+  valid(ctrl);
+  for(; t->ti_Tag != TAG_DONE; t++) *(ULONG *) t->ti_Data = TRUE;
+}
+
+/* A driver allocates its record buffer when recording starts and frees it
+   when it stops, as paula.audio does. */
+ULONG AHI_ControlAudioA(APTR ctrl, struct TagItem *t)
+{
+  valid(ctrl);
+  for(; t->ti_Tag != TAG_DONE; t++)
+  {
+    if(t->ti_Tag == AHIC_MixFreq_Query) *(ULONG *) t->ti_Data = 44100;
+    if(t->ti_Tag == AHIC_Record)
+    {
+      hw->recording = t->ti_Data;
+      free(hw->rec);
+      hw->rec = hw->recording ? malloc(FRAMES * 4) : NULL;
+    }
+  }
+  return AHIE_OK;
+}
+
+ULONG AHI_SetEffect(ULONG *effect, APTR ctrl)
+{
+  valid(ctrl);
+  return fail_effect && *effect == AHIET_CHANNELINFO;
+}
+
+ULONG AHI_LoadSound(UWORD sound, ULONG type, APTR info, APTR ctrl)
+{
+  valid(ctrl);
+  hw->loaded[sound] = 1;
+  return AHIE_OK;
+}
+
+void AHI_UnloadSound(UWORD sound, APTR ctrl)
+{
+  valid(ctrl);
+  hw->loaded[sound] = 0;
+}
+
+/* As in sound.c: AHISF_IMM makes the mixer call SoundFunc() */
+void AHI_SetSound(UWORD ch, UWORD sound, ULONG offset, LONG len, APTR ctrl, ULONG flags)
+{
+  valid(ctrl);
+  if(flags & AHISF_IMM) hw->eos[ch] = 1;
+}
+
+void AHI_PlayA(APTR ctrl, struct TagItem *t)
+{
+  int ch = 0;
+
+  valid(ctrl);
+  for(; t->ti_Tag != TAG_DONE; t++)
+  {
+    if(t->ti_Tag == AHIP_BeginChannel) ch = t->ti_Data;
+    if(t->ti_Tag == AHIP_Sound)
+    {
+      hw->eos[ch] = 1;
+      plays++;
+      play_disabled = disabled;
+    }
+  }
+}
+
+void AHI_SetFreq(UWORD ch, ULONG freq, APTR ctrl, ULONG flags)                  { valid(ctrl); }
+void AHI_SetVol(UWORD ch, Fixed vol, sposition pan, APTR ctrl, ULONG flags)     { valid(ctrl); }
+void AHIsub_Disable(APTR ctrl) { valid(ctrl); disabled++; }
+void AHIsub_Enable(APTR ctrl)  { valid(ctrl); disabled--; }
+
+ULONG AHI_SampleFrameSize(ULONG type) { return type == AHIST_S16S ? 4 : 0; }
+ULONG AHI_BestAudioIDA(struct TagItem *t) { return AHI_INVALID_ID; }
+void  KPrintFArgs(UBYTE *fmt, ULONG *args) { }
+
+/*** The unit, its process and the interrupts *********************************/
+
+#include "device.c"             /* included for its static hook functions */
+
+/* InitUnit() and the start of DevProc() without the process */
+static void setup(void)
+{
+  int i;
+
+  prefs.ahiup_AudioMode = 0x20002;
+  prefs.ahiup_Frequency = 27429;
+  prefs.ahiup_Channels  = 2;
+  NewList(&replied);
+
+  unit = AllocVec(sizeof(struct AHIDevUnit), 0);
+  NewList(&unit->Unit.unit_MsgPort.mp_MsgList);
+  AHIInitSemaphore(&unit->Lock);
+  NewList((struct List *) &unit->ReadList);
+  NewList((struct List *) &unit->PlayingList);
+  NewList((struct List *) &unit->SilentList);
+  NewList((struct List *) &unit->WaitingList);
+  NewList((struct List *) &unit->RequestQueue);
+  ReadConfig(unit, AHIBase);
+  unit->Voices = AllocVec(unit->Channels * sizeof(struct Voice), 0);
+  for(i = 0; i < unit->Channels; i++) unit->Voices[i].QueuedOffset = FREE;
+  unit->ChannelInfoStruct = AllocVec(
+      sizeof(struct AHIEffChannelInfo) + unit->Channels * sizeof(ULONG), 0);
+  unit->RecordHook.h_Data = unit->SoundHook.h_Data = unit;
+  unit->Master = (struct Process *) &process;
+  unit->RecordSignal = 1;
+  unit->SampleSignal = 2;
+  unit->Unit.unit_OpenCnt = 1;
+  CHECK(AllocHardware(unit, AHIBase));
+
+  live = 0;
+  memset(order, 0, sizeof(order));
+}
+
+/* The loop of DevProc() until there is nothing to do */
+static void pump(void)
+{
+  struct AHIRequest *ioreq;
+  ULONG s;
+
+  me = &process;
+  do
+  {
+    s = signals;
+    signals = 0;
+
+    if(s & (1 << unit->SampleSignal)) RethinkPlayers(unit, AHIBase);
+
+    while((ioreq = (struct AHIRequest *) GetMsg(&unit->Unit.unit_MsgPort)))
+      PerformIO(ioreq, AHIBase);
+
+    if(s & (1 << unit->RecordSignal))
+    {
+      unit->ValidRecord = TRUE;
+      FeedReaders(unit, AHIBase);
+    }
+  } while(signals);
+  me = &client;
+
+  CHECK(unit->Lock.ss_NestCount == 0);
+  CHECK(disabled == 0);
+}
+
+/* The mixer: SoundFunc() for every channel that was set or has ended */
+static void mix(void)
+{
+  struct AHISoundMessage msg;
+
+  for(msg.ahism_Channel = 0; msg.ahism_Channel < hw->channels; msg.ahism_Channel++)
+  {
+    if(hw->eos[msg.ahism_Channel])
+    {
+      hw->eos[msg.ahism_Channel] = 0;
+      SoundFunc(&unit->SoundHook, (struct AHIAudioCtrl *) hw, &msg);
+    }
+  }
+}
+
+static void sound_ends(int ch)
+{
+  hw->eos[ch] = 1;
+  mix();
+  pump();
+}
+
+/* The driver's record interrupt */
+static void record(void)
+{
+  struct AHIRecordMessage msg = { AHIST_S16S, hw->rec, FRAMES };
+  int i;
+
+  CHECK(hw->recording);
+  for(i = 0; i < FRAMES * 2; i++) hw->rec[i] = i + 1;
+  RecordFunc(&unit->RecordHook, (struct AHIAudioCtrl *) hw, &msg);
+}
+
+/*** Requests *****************************************************************/
+
+/* SendIO() */
+static struct Io *send(UWORD command, int frames, struct Io *link)
+{
+  struct Io *q = calloc(1, sizeof(struct Io));
+
+  q->r.ahir_Std.io_Unit    = &unit->Unit;
+  q->r.ahir_Std.io_Command = command;
+  q->r.ahir_Std.io_Data    = q->buf;
+  q->r.ahir_Std.io_Length  = frames * 4;
+  q->r.ahir_Type           = AHIST_S16S;
+  q->r.ahir_Frequency      = 44100;
+  q->r.ahir_Volume         = 0x10000;
+  q->r.ahir_Position       = 0x8000;
+  q->r.ahir_Link           = (struct AHIRequest *) link;
+  q->r.ahir_Private[1]     = (ULONG) q;
+
+  _DevBeginIO(&q->r, AHIBase);
+  return q;
+}
+
+/* DoIO() */
+static struct Io *run(UWORD command, int frames)
+{
+  struct Io *q = send(command, frames, NULL);
+  pump();
+  return q;
+}
+
+static int done(struct Io *q, int error)
+{
+  if(q->replies == 1 && q->r.ahir_Std.io_Error == error) return 1;
+  printf("    %d replies, error %d (not %d)\n", q->replies, q->r.ahir_Std.io_Error, error);
+  return 0;
+}
+
+static int empty(void)
+{
+  return !unit->ReadList.mlh_Head->mln_Succ    && !unit->PlayingList.mlh_Head->mln_Succ
+      && !unit->SilentList.mlh_Head->mln_Succ  && !unit->WaitingList.mlh_Head->mln_Succ
+      && !unit->RequestQueue.mlh_Head->mln_Succ;
+}
+
+/* a and b play, c has no free channel, d follows a, r records, e is held back
+   by CMD_STOP and follows b */
+static struct Io *a, *b, *c, *d, *e, *r;
+
+static void populate(void)
+{
+  a = send(CMD_WRITE, 4, NULL);
+  b = send(CMD_WRITE, 4, NULL);
+  c = send(CMD_WRITE, 4, NULL);
+  d = send(CMD_WRITE, 4, a);
+  r = send(CMD_READ, 4, NULL);
+  pump();
+  mix();
+  pump();
+  run(CMD_STOP, 0);
+  e = send(CMD_WRITE, 4, b);
+  pump();
+
+  CHECK(plays == 2);
+  CHECK(!a->replies && !b->replies && !c->replies && !d->replies && !e->replies && !r->replies);
+}
+
+static void check_aborted(void)
+{
+  struct Io *all[] = { a, b, c, d, e, r };
+  int i;
+
+  for(i = 0; i < 6; i++)
+  {
+    CHECK(done(all[i], IOERR_ABORTED));
+    CHECK(all[i]->nest == 2);           /* FlushUnit() and _DevAbortIO() */
+  }
+  CHECK(empty());
+  CHECK(live == 0);
+}
+
+/* A new write gets a channel and is played to its end */
+static void check_plays(void)
+{
+  int old = plays;
+  struct Io *w = run(CMD_WRITE, 4);
+
+  CHECK(plays == old + 1);
+  mix();
+  sound_ends(0);
+  CHECK(done(w, AHIE_OK));
+  CHECK(w->r.ahir_Std.io_Actual == 16);
+}
+
+/*** Tests ********************************************************************/
+
+static void flush_empty(void)
+{
+  struct Io *f = send(CMD_FLUSH, 0, NULL);
+
+  CHECK(done(f, AHIE_OK));
+  CHECK(f->r.ahir_Std.io_Actual == 0);
+}
+
+static void flush_busy(void)
+{
+  struct Io *f;
+
+  populate();
+  f = send(CMD_FLUSH, 0, NULL);
+
+  CHECK(done(f, AHIE_OK));
+  CHECK(f->r.ahir_Std.io_Actual == 5);  /* d goes with a */
+  check_aborted();
+  CHECK(unit->Lock.ss_NestCount == 0);
+
+  mix();
+  pump();
+  CHECK(done(run(CMD_START, 0), AHIE_OK));
+  check_plays();
+}
+
+static void abort_held_write(void)
+{
+  struct Io *w, *held;
+
+  w = run(CMD_WRITE, 4);
+  mix();
+  run(CMD_STOP, 0);
+  held = send(CMD_WRITE, 4, w);
+  pump();
+
+  _DevAbortIO(&held->r, AHIBase);
+  CHECK(done(held, IOERR_ABORTED));
+  CHECK(held->r.ahir_Std.io_Actual == 0);
+  CHECK(w->replies == 0);
+
+  CHECK(done(run(CMD_START, 0), AHIE_OK));
+  CHECK(plays == 1);
+  sound_ends(0);
+  CHECK(done(w, AHIE_OK));
+}
+
+static void reset_busy(void)
+{
+  struct Io *q;
+  int i;
+
+  populate();
+  prefs.ahiup_AudioMode = 0x1a0000;
+  prefs.ahiup_Frequency = 48000;
+  prefs.ahiup_Channels  = 8;
+
+  /* The record interrupt comes while CMD_RESET waits at the port */
+  q = send(CMD_RESET, 0, NULL);
+  record();
+  pump();
+
+  CHECK(done(q, AHIE_OK));
+  check_aborted();
+  CHECK(strcmp(order, "FRA") == 0);
+  CHECK(unit->Channels == 2 && hw->channels == 2);
+  for(i = 0; i < 2; i++)
+  {
+    CHECK(unit->Voices[i].PlayingRequest == NULL);
+    CHECK(unit->Voices[i].NextRequest == NULL);
+    CHECK(unit->Voices[i].QueuedRequest == NULL);
+    CHECK(unit->Voices[i].QueuedOffset == FREE);
+  }
+
+  CHECK(done(run(CMD_START, 0), AHIE_OK));
+  check_plays();
+
+  q = run(CMD_READ, 4);                 /* must not read the old buffer */
+  CHECK(q->replies == 0);
+  record();
+  pump();
+  CHECK(done(q, AHIE_OK));
+}
+
+static void reset_fails(void)
+{
+  struct Io *w, *w2, *f;
+
+  populate();
+  fail_alloc = 1;
+  CHECK(done(run(CMD_RESET, 0), AHIE_UNKNOWN));
+  check_aborted();
+  CHECK(hw == NULL && unit->AudioCtrl == NULL);
+
+  /* Every command gets its reply without the hardware */
+  CHECK(done(run(CMD_START, 0), AHIE_OK));
+  CHECK(done(run(CMD_WRITE, 4), AHIE_UNKNOWN));
+  CHECK(done(run(CMD_READ, 4), AHIE_UNKNOWN));
+  run(CMD_STOP, 0);
+  w = run(CMD_WRITE, 4);
+  _DevAbortIO(&w->r, AHIBase);
+  CHECK(done(w, IOERR_ABORTED));
+  w = run(CMD_WRITE, 4);
+  f = send(CMD_FLUSH, 0, NULL);
+  CHECK(done(f, AHIE_OK) && f->r.ahir_Std.io_Actual == 1);
+  CHECK(done(w, IOERR_ABORTED));
+  w = run(CMD_WRITE, 4);
+  CHECK(done(run(CMD_START, 0), AHIE_OK));
+  CHECK(done(w, AHIE_UNKNOWN));
+  unit->RecordOffDelay = 1;
+  signals = 1 << unit->RecordSignal;
+  pump();
+
+  /* Allocated, but without the channel info effect */
+  fail_alloc = 0;
+  fail_effect = 1;
+  CHECK(done(run(CMD_WRITE, 4), AHIE_UNKNOWN));
+  CHECK(hw == NULL && unit->AudioCtrl == NULL);
+
+  /* It is back: CMD_START plays both writes with the driver disabled */
+  fail_effect = 0;
+  run(CMD_STOP, 0);
+  w = send(CMD_WRITE, 4, NULL);
+  w2 = send(CMD_WRITE, 4, NULL);
+  pump();
+  CHECK(done(run(CMD_START, 0), AHIE_OK));
+  CHECK(plays == 4 && play_disabled == 2);
+  mix();
+  sound_ends(0);
+  sound_ends(1);
+  CHECK(done(w, AHIE_OK) && done(w2, AHIE_OK));
+
+  /* CMD_READ gets it back, too */
+  fail_alloc = 1;
+  CHECK(done(run(CMD_RESET, 0), AHIE_UNKNOWN));
+  fail_alloc = 0;
+  r = run(CMD_READ, 4);
+  record();
+  pump();
+  CHECK(done(r, AHIE_OK));
+  CHECK(live == 0);
+}
+
+static void read_after_pause(void)
+{
+  struct Io *q = run(CMD_READ, 12);    /* one and a half buffer */
+
+  record(); pump();
+  CHECK(q->replies == 0);
+  record(); pump();
+  CHECK(done(q, AHIE_OK));
+  record(); pump();
+  CHECK(!unit->IsRecording);            /* the driver has freed its buffer */
+
+  q = run(CMD_READ, 4);
+  CHECK(q->replies == 0);
+  record(); pump();
+  CHECK(done(q, AHIE_OK));
+}
+
+static void two_readers(void)
+{
+  static const WORD samples[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+  struct Io *q1 = run(CMD_READ, 4);
+  struct Io *q2 = run(CMD_READ, 4);
+
+  record();
+  pump();
+  CHECK(done(q1, AHIE_OK) && done(q2, AHIE_OK));
+  CHECK(q1->r.ahir_Std.io_Actual == 16 && q2->r.ahir_Std.io_Actual == 16);
+  CHECK(memcmp(q1->buf, samples, 16) == 0 && memcmp(q2->buf, samples, 16) == 0);
+}
+
+static void short_read(void)
+{
+  struct Io *q = run(CMD_READ, 4);
+
+  record(); pump();
+  CHECK(done(q, AHIE_OK));
+  CHECK(unit->IsRecording);
+  record(); pump();
+  CHECK(!unit->IsRecording && !hw->recording);
+}
+
+int main(void)
+{
+  static const struct { const char *name; void (*func)(void); } tests[] =
+  {
+    { "CMD_FLUSH on an idle unit",              flush_empty },
+    { "CMD_FLUSH on a busy unit",               flush_busy },
+    { "AbortIO() of a write held by CMD_STOP",  abort_held_write },
+    { "CMD_RESET on a busy unit, new prefs",    reset_busy },
+    { "CMD_RESET without getting hardware",     reset_fails },
+    { "CMD_READ after recording has stopped",   read_after_pause },
+    { "two CMD_READs from one buffer",          two_readers },
+    { "recording stops after a short CMD_READ", short_read }
+  };
+  int i, status, rc = 0;
+
+  for(i = 0; i < sizeof(tests) / sizeof(tests[0]); i++)
+  {
+    printf("%s\n", tests[i].name);
+    fflush(stdout);
+
+    if(fork() == 0)
+    {
+      alarm(5);
+      setup();
+      tests[i].func();
+      fflush(stdout);
+      _exit(failed);
+    }
+
+    wait(&status);
+    if(status) rc = 1;
+    printf("  %s\n", status == 0 ? "PASS" : WIFSIGNALED(status)
+                     && WTERMSIG(status) == SIGALRM ? "FAIL (hangs)" : "FAIL");
+  }
+  return rc;
+}
