@@ -290,8 +290,8 @@ static void GUINewSettings(void)
   set(MUIEcho, MUIA_Cycle_Active, (globalprefs.ahigp_DisableEcho ? 2 : 0)|(globalprefs.ahigp_FastEcho    ? 1 : 0));
   set(MUISurround, MUIA_Cycle_Active, globalprefs.ahigp_DisableSurround);
   set(MUIClipvol, MUIA_Cycle_Active, globalprefs.ahigp_ClipMasterVolume);
-  set(MUICpu, MUIA_Cycle_Active, (globalprefs.ahigp_MaxCPU * 100 + 32768) >> 16);
-  set(MUIACTime, MUIA_Cycle_Active, (globalprefs.ahigp_AntiClickTime * 1000 + 32768) >> 16);
+  set(MUICpu, MUIA_Numeric_Value, (globalprefs.ahigp_MaxCPU * 100 + 32768) >> 16);
+  set(MUIACTime, MUIA_Numeric_Value, (globalprefs.ahigp_AntiClickTime * 1000 + 32768) >> 16);
   set(MUIScalemode, MUIA_Cycle_Active, globalprefs.ahigp_ScaleMode);
   
   GUINewUnit();
