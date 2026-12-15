@@ -141,15 +141,16 @@ AHI_MUI:	$(OBJECTS) $(OBJECTS_MUI)
 	$(CC) $(LDFLAGS) $^ $(LIBS) -lmui -o $@
 
 
+# FlexCat returns 5 when it only has warnings
 $(srcdir)/ahiprefs_Cat.c:	$(srcdir)/ahiprefs.cd $(srcdir)/C_c_noauto.sd $(srcdir)/ahiprefs_Cat.h
-	- $(FLEXCAT) $(srcdir)/ahiprefs.cd $(srcdir)/ahiprefs_Cat.c=$(srcdir)/C_c_noauto.sd
+	$(FLEXCAT) $(srcdir)/ahiprefs.cd $(srcdir)/ahiprefs_Cat.c=$(srcdir)/C_c_noauto.sd || [ $$? = 5 ]
 
 $(srcdir)/ahiprefs_Cat.h:	$(srcdir)/ahiprefs.cd $(srcdir)/C_h_noauto.sd
-	- $(FLEXCAT) $(srcdir)/ahiprefs.cd $(srcdir)/ahiprefs_Cat.h=$(srcdir)/C_h_noauto.sd
+	$(FLEXCAT) $(srcdir)/ahiprefs.cd $(srcdir)/ahiprefs_Cat.h=$(srcdir)/C_h_noauto.sd || [ $$? = 5 ]
 
 %.catalog:	translations/%.ct
-	- $(FLEXCAT) WARNCTGAPS NOOPTIM FILL NOAUTODATE \
-		   $(srcdir)/ahiprefs.cd $< CATALOG=$@ 
+	$(FLEXCAT) WARNCTGAPS NOOPTIM FILL NOAUTODATE \
+		   $(srcdir)/ahiprefs.cd $< CATALOG=$@ || [ $$? = 5 ]
 
 %.ct:
 	- $(FLEXCAT) $(srcdir)/ahiprefs.cd $@ NEWCTFILE=$@
