@@ -816,12 +816,12 @@ void EventLoop(void)
             TAG_DONE );
         if( request != NULL )
         {
-          DoMethod(MUIApp, MUIA_Application_Sleep, TRUE);
+          set(MUIApp, MUIA_Application_Sleep, TRUE);
           if (MUI_AslRequest(request, NULL))
           {
             char *file;
 
-            DoMethod(MUIApp, MUIA_Application_Sleep, FALSE);
+            set(MUIApp, MUIA_Application_Sleep, FALSE);
             
             file = AllocVec(strlen(request->fr_Drawer)+128,0);
             
@@ -836,7 +836,7 @@ void EventLoop(void)
           }
           else
           {
-            DoMethod(MUIApp, MUIA_Application_Sleep, FALSE);
+            set(MUIApp, MUIA_Application_Sleep, FALSE);
           }
           MUI_FreeAslRequest(request);
         }
@@ -857,13 +857,13 @@ void EventLoop(void)
             
         if(request != NULL )
         {
-          DoMethod(MUIApp, MUIA_Application_Sleep, TRUE);
+          set(MUIApp, MUIA_Application_Sleep, TRUE);
           FillUnit();
           if (MUI_AslRequest(request, NULL))
           {
             char *file;
 
-            DoMethod(MUIApp, MUIA_Application_Sleep, FALSE);
+            set(MUIApp, MUIA_Application_Sleep, FALSE);
             
             file = AllocVec(strlen(request->fr_Drawer)+128,0);
             
@@ -881,7 +881,7 @@ void EventLoop(void)
           }
           else
           {
-            DoMethod(MUIApp, MUIA_Application_Sleep, FALSE);
+            set(MUIApp, MUIA_Application_Sleep, FALSE);
           }
           MUI_FreeAslRequest(request);
         }
