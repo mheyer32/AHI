@@ -2151,6 +2151,8 @@ _AddBytesMonoB:
 	bne.b	1f
 	tst.l	d1
 	bne	2f
+	tst.l	d2
+	bne	2f
 	bsr	AddSilenceMonoB
 	bra	7f
 

@@ -1,6 +1,7 @@
 #!/bin/sh
-# Host test of the ahi.device unit code: run.sh [Device directory]
-# Needs gcc -m32 and the NDK headers (NDK=directory, default: Bebbo's GCC).
+# Tests of ahi.device without an Amiga: run.sh [Device directory]
+# Needs gcc -m32, the NDK headers (NDK=directory, default: Bebbo's GCC) and, in
+# the path, m68k-amigaos-gcc and vamos (amitools).
 
 set -e
 
@@ -26,4 +27,21 @@ gcc -m32 -std=gnu89 -g -O1 -w -fno-strict-aliasing -DWORDS_BIGENDIAN \
     "$here/test_devcommands.c" "$dev/devcommands.c" "$dev/misc.c" "$dev/devsupp.c" \
     -o "$tmp/test"
 
-"$tmp/test"
+rc=0
+"$tmp/test" || rc=1
+
+# addroutines_68k.s has its own code for the 68060; the 68020 runs both
+mkdir "$tmp/m68k"
+: > "$tmp/m68k/config.h"
+for cpu in 68020 68060
+do
+  echo "addroutines_68k.s for the $cpu:"
+  m68k-amigaos-as -m$cpu --register-prefix-optional --bitwise-or --defsym CPU=$cpu \
+      "$dev/addroutines_68k.s" -o "$tmp/add.o"
+  m68k-amigaos-gcc -noixemul -m68020 -std=gnu89 -O1 -Wall \
+      -I"$tmp/m68k" -I"$dev" -I"$here/../Include/C" \
+      "$here/test_addroutines.c" "$tmp/add.o" -o "$tmp/testadd"
+  vamos -C 68020 "$tmp/testadd" || rc=1
+done
+
+exit $rc
