@@ -247,8 +247,9 @@ CreateAudioCtrl(struct TagItem *tags)
         strcpy( audioctrl->ahiac_DriverName,
                 (char *) GetTagData( AHIDB_DriverBaseName, (ULONG) "DEVS:AHI", dbtags) );
 
-        strcpy( driver_name,
-                (char *) GetTagData( AHIDB_Driver, (ULONG) "", dbtags ) );
+        driver_name[0] = 0;
+        strncat( driver_name,
+                 (char *) GetTagData( AHIDB_Driver, (ULONG) "", dbtags ), 100 );
         strcat( driver_name, ".audio" );
 
         AddPart(audioctrl->ahiac_DriverName, driver_name, sizeof(audioctrl->ahiac_DriverName));

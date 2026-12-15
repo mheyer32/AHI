@@ -18,6 +18,7 @@ static struct ModeFile
   const char *name, *driver;
   ULONG       id;
   int         installed;        /* in DEVS:AudioModes */
+  enum { GOOD, DATA, LONG_DATA, NO_END, HALF_TAG, MORE, OUTSIDE, NO_NUL, NAME_NO_NUL } kind;
 } files[] =
 {
   { "UAE",     "uae",     0x1a0000, 1 },
@@ -26,6 +27,14 @@ static struct ModeFile
   { "NEW",     "new",     0x550000 },
   { "NODRV2",  "missing", 0x560000 },
   { "BROKEN",  NULL },
+  { "DATA",        "uae", 0x570000, 0, DATA },          /* AUDD, but no AUDN */
+  { "LONG_DATA",   "uae", 0x580000, 0, LONG_DATA },     /* AUDD is longer than it is */
+  { "NO_END",      "uae", 0x580000, 0, NO_END },        /* no TAG_DONE in AUDM */
+  { "HALF_TAG",    "uae", 0x580000, 0, HALF_TAG },      /* AUDM ends in a tag */
+  { "MORE",        "uae", 0x580000, 0, MORE },          /* TAG_MORE in AUDM */
+  { "OUTSIDE",     "uae", 0x580000, 0, OUTSIDE },       /* a string after AUDM */
+  { "NO_NUL",      "uae", 0x580000, 0, NO_NUL },        /* a string without its end */
+  { "NAME_NO_NUL", "uae", 0x580000, 0, NAME_NO_NUL },   /* the same in AUDN */
   { "NOFILE" }                          /* Lock() works, Open() doesn't */
 };
 
@@ -129,29 +138,64 @@ LONG ParseIFF(struct IFFHandle *iff)
   return file(iff)->driver ? IFFERR_EOC : IFFERR_MANGLED;
 }
 
+/* Nothing may be read after the end of a chunk */
+static APTR chunk(const void *data, LONG size) { return memcpy(malloc(size), data, size); }
+
 struct StoredProperty *FindProp(struct IFFHandle *iff, LONG type, LONG id)
 {
-  static struct StoredProperty name;
+  static struct StoredProperty name, data;
+  int   kind = file(iff)->kind;
+  ULONG length = kind == LONG_DATA ? 100 : 4;
 
-  if(id != ID_AUDN) return NULL;
-  name.sp_Data = (UBYTE *) file(iff)->driver;
-  name.sp_Size = strlen(name.sp_Data) + 1;
+  if(id == ID_AUDD)
+  {
+    data.sp_Size = 4;
+    data.sp_Data = chunk(&length, 4);
+    return kind == DATA || kind == LONG_DATA ? &data : NULL;
+  }
+
+  if(kind == DATA) return NULL;
+  name.sp_Size = strlen(file(iff)->driver) + (kind != NAME_NO_NUL);
+  name.sp_Data = chunk(file(iff)->driver, name.sp_Size);
   return &name;
 }
 
 struct CollectionItem *FindCollection(struct IFFHandle *iff, LONG type, LONG id)
 {
   static struct CollectionItem ci;
-  static struct { struct TagItem tags[3]; char name[32]; } mode;
+  struct { struct TagItem tags[3]; char name[32]; } mode =
+  {
+    { { AHIDB_AudioID, file(iff)->id }, { AHIDB_Name, sizeof(mode.tags) } }
+  };                                    /* an offset in the chunk */
 
-  mode.tags[0].ti_Tag  = AHIDB_AudioID;
-  mode.tags[0].ti_Data = file(iff)->id;
-  mode.tags[1].ti_Tag  = AHIDB_Name;
-  mode.tags[1].ti_Data = sizeof(mode.tags);     /* an offset in the file */
   strcpy(mode.name, file(iff)->name);
-
-  ci.ci_Data = &mode;
   ci.ci_Size = sizeof(mode);
+
+  switch(file(iff)->kind)
+  {
+    case NO_END:
+      mode.tags[1].ti_Tag = AHIDB_Volume;
+      ci.ci_Size = 2 * sizeof(struct TagItem);
+      break;
+    case HALF_TAG:
+      mode.tags[1].ti_Tag = AHIDB_Volume;
+      mode.tags[2].ti_Tag = AHIDB_Name;
+      ci.ci_Size = 2 * sizeof(struct TagItem) + sizeof(Tag);
+      break;
+    case MORE:
+      mode.tags[2].ti_Tag  = TAG_MORE;
+      mode.tags[2].ti_Data = 16;
+      break;
+    case OUTSIDE:
+      mode.tags[1].ti_Data = sizeof(mode) + 4;
+      break;
+    case NO_NUL:                        /* not the name, that was always checked */
+      mode.tags[1].ti_Tag = AHIDB_DriverBaseName;
+      memset(mode.name, 'x', sizeof(mode.name));
+      break;
+  }
+
+  ci.ci_Data = chunk(&mode, ci.ci_Size);
   return &ci;
 }
 
@@ -294,7 +338,7 @@ static void one_file(void)
   CHECK(live == 4);                     /* the database and three modes */
   CHECK(add("REMOVE", NULL, NULL) == 0);
   CHECK(scans == 0);
-  CHECK(database == NULL && live == 0);
+  CHECK(live == 1);                     /* somebody may wait for the database */
 }
 
 static void errors(void)
@@ -320,6 +364,31 @@ static void errors(void)
   CHECK(add("DEVS:AudioModes", NULL, NULL) == 0);       /* with one bad file */
 }
 
+static void unknown(void)
+{
+  CHECK(AHI_NextAudioID(0x123456) == AHI_INVALID_ID);   /* no database */
+  CHECK(add("NEW", NULL, NULL) == 0);
+  CHECK(AHI_NextAudioID(0x123456) == AHI_INVALID_ID);
+}
+
+static void broken(void)
+{
+  int i;
+
+  CHECK(add("DATA", NULL, NULL) == 0);
+  CHECK(has(0x570000));
+
+  for(i = 0; i < FILES; i++)
+  {
+    if(files[i].kind > DATA)
+    {
+      CHECK(add(files[i].name, NULL, NULL) == RETURN_ERROR);
+      CHECK(fault == ERROR_OBJECT_WRONG_TYPE || files[i].kind == NAME_NO_NUL);
+    }
+  }
+  CHECK(!has(0x580000));
+}
+
 static void no_ahi(void)
 {
   no_device = 1;
@@ -333,5 +402,7 @@ const struct Test tests[] =
   { "AddAudioModes with one file",      one_file },
   { "AddAudioModes reports errors",     errors },
   { "AddAudioModes without ahi.device", no_ahi },
+  { "AHI_NextAudioID() of an unknown mode", unknown },
+  { "broken mode files",                broken },
   { NULL }
 };
