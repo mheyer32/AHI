@@ -1219,11 +1219,15 @@ static void at_port(void)
   CHECK(done(w, AHIE_OK));
   CHECK(plays == 1);
 
+  run(CMD_STOP, 0);
   q[0] = send(CMD_WRITE, 4, NULL);
+  q[2] = send(CMD_START, 0, NULL);
   q[1] = send(CMD_READ, 4, NULL);
   w = send(CMD_FLUSH, 0, NULL);
   CHECK(done(w, AHIE_OK) && w->r.ahir_Std.io_Actual == 2);
   CHECK(done(q[0], IOERR_ABORTED) && done(q[1], IOERR_ABORTED));
+  pump();
+  CHECK(done(q[2], AHIE_OK));           /* or CMD_STOP would last for ever */
 
   w = send(CMD_RESET, 0, NULL);         /* not the write that is sent after it */
   check_plays();

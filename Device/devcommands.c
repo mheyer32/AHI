@@ -610,8 +610,8 @@ FlushCmd ( struct AHIRequest *ioreq,
 ******************************************************************************/
 
 // Aborts every request of the unit, and those in the list `sent' if it isn't
-// NULL, and returns the number of AbortIO() calls. Does not reply to the
-// caller's request.
+// NULL, except CMD_START, and returns the number of AbortIO() calls. Does not
+// reply to the caller's request.
 
 static ULONG
 FlushUnit ( struct AHIDevUnit *iounit,
@@ -632,10 +632,21 @@ FlushUnit ( struct AHIDevUnit *iounit,
 
   for(list = lists; *list != NULL; list++)
   {
-    while((*list)->mlh_Head->mln_Succ)
+    struct MinNode *node = (*list)->mlh_Head;
+
+    while(node->mln_Succ)
     {
-      _DevAbortIO((struct AHIRequest *) (*list)->mlh_Head, AHIBase);
-      count++;
+      if(((struct AHIRequest *) node)->ahir_Std.io_Command == CMD_START)
+      {
+        // It waits at the port; without it, a CMD_STOP would last for ever
+        node = node->mln_Succ;
+      }
+      else
+      {
+        _DevAbortIO((struct AHIRequest *) node, AHIBase);
+        count++;
+        node = (*list)->mlh_Head;       // Linked requests are gone, too
+      }
     }
   }
 
