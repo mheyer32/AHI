@@ -670,6 +670,53 @@ static void wet_and_dry(void)
   CHECK(abs(buffer[2 * n - 1] - loud[1] / 2) < 0x1000);
 }
 
+/* Compares with 64 bit numbers. What doesn't fit ends less than one step below
+   the limit, and 1.0 changes nothing. */
+static void master_volume(void)
+{
+  static const struct { ULONG type; int channels; } types[] =
+      { { AHIST_M16S, 1 }, { AHIST_S16S, 2 }, { AHIST_M32S, 1 }, { AHIST_S32S, 2 }, { AHIST_L7_1, 8 } };
+  static const LONG volumes[] =
+      { 0, 0x100, 0x8000, 0x10000, 0x18000, 0x10000 * 32, 0xB505 * 32, 0x10000 * 255 };
+  static const LONG samples[] =
+      { 1, 0, -1, 1023, 1024, -1024, -1025, 32767, -32768,          /* 32 voices: 1024 is full */
+        0x03ffffff, 0x04000000, -0x04000000, 0x12345678, -0x12345678, 0x7fffffff, 0x80000000 };
+  static struct AHIPrivAudioCtrl c;
+  LONG l[17];
+  WORD w[17];
+  int  t, v, i;
+
+  for(t = 0; t < 5; t++)
+  {
+    for(v = 0; v < 8; v++)
+    {
+      int       wide = types[t].type != AHIST_M16S && types[t].type != AHIST_S16S;
+      long long max = wide ? 0x7fffffff : 0x7fff;
+      LONG      step = (volumes[v] >> (wide ? 8 : 16)) + 1;
+
+      for(i = 0; i < 17; i++) w[i] = l[i] = samples[i % 16];
+      c.ac.ahiac_BuffSamples = 16 / types[t].channels;
+      c.ac.ahiac_BuffType = types[t].type;
+      c.ahiac_SetMasterVolume = volumes[v];
+      DoMasterVolume(wide ? (void *) l : w, &c);
+
+      for(i = 0; i < 17; i++)
+      {
+        LONG      in = wide ? samples[i % 16] : (WORD) samples[i % 16];
+        LONG      out = wide ? l[i] : w[i];
+        long long exact = wide ? (long long) (in >> 8) * (volumes[v] >> 8) : (long long) in * volumes[v] >> 16;
+
+        if(volumes[v] == 0x10000 || i == 16) exact = in;
+        if(exact > max ? out <= max - step : exact < -max - 1 ? out >= -max - 1 + step : out != exact)
+        {
+          printf("    type %x: %d * %x is %d\n", types[t].type, in, volumes[v], out);
+          failed = 1;
+        }
+      }
+    }
+  }
+}
+
 static void long_name(void)
 {
   char name[300] = "";
@@ -698,6 +745,7 @@ const struct Test tests[] =
   { "channels leave the DSP mask",            leave_mask },
   { "AHIC_Record after a change",             record_too },
   { "wet and dry data in two buffers",        wet_and_dry },
+  { "the master volume",                      master_volume },
   { "a driver with a long name",              long_name },
   { NULL }
 };

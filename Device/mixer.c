@@ -1759,9 +1759,8 @@ Mix( struct Hook*             unused_Hook,
 ******************************************************************************/
 
 /*
-** This function would be better if it was written in assembler,
-** since overflow could then be detected. Instead we reduce the
-** number of bits to 20 and then scale and compare.
+** The samples are limited before the multiplication, to what the volume
+** lifts to full scale. Then it can't overflow.
 */
 
 void
@@ -1769,8 +1768,13 @@ DoMasterVolume( void *buffer,
                 struct AHIPrivAudioCtrl *audioctrl )
 {
   int   cnt;
-  LONG  vol;
-  LONG  sample;
+  LONG  vol = audioctrl->ahiac_SetMasterVolume;
+  LONG  sample, min, max;
+
+  if(vol == 0x10000)
+  {
+    return;
+  }
 
   cnt = audioctrl->ac.ahiac_BuffSamples;
 
@@ -1800,7 +1804,9 @@ DoMasterVolume( void *buffer,
   {
     LONG *dst = buffer;
 
-    vol = audioctrl->ahiac_SetMasterVolume >> 8;
+    vol >>= 8;
+    min = (LONG) 0x80000000 / (vol > 0 ? vol : 1);
+    max = (LONG) 0x7fffffff / (vol > 0 ? vol : 1);
 
     if( vol == 256 )
     {
@@ -1815,22 +1821,23 @@ DoMasterVolume( void *buffer,
     while(cnt > 0)
     {
       cnt--;
-    
-      sample = (*dst >> 12) * vol;
 
-      if(sample > (LONG) 0x07ffffff)
-        sample = 0x07ffffff;
-      else if(sample < (LONG) 0xf8000000)
-        sample = 0xf8000000;
+      sample = *dst >> 8;
 
-      *dst++ = sample << 4;
+      if(sample > max)
+        sample = max;
+      else if(sample < min)
+        sample = min;
+
+      *dst++ = sample * vol;
     }
   }
   else
   {
     WORD *dst = buffer;
 
-    vol = audioctrl->ahiac_SetMasterVolume >> 4;
+    min = (LONG) 0x80000000 / (vol > 0 ? vol : 1);
+    max = (LONG) 0x7fffffff / (vol > 0 ? vol : 1);
 
     if( vol == 4096 )
       return;
@@ -1838,17 +1845,17 @@ DoMasterVolume( void *buffer,
     while(cnt > 0)
     {
       cnt--;
-    
-      sample = *dst * vol;
 
-      if(sample > (LONG) 0x07ffffff)
-        sample = 0x07ffffff;
-      else if(sample < (LONG) 0xf8000000)
-        sample = 0xf8000000;
+      sample = *dst;
 
-      *dst++ = sample >> 12;
+      if(sample > max)
+        sample = max;
+      else if(sample < min)
+        sample = min;
+
+      *dst++ = (sample * vol) >> 16;
     }
-  
+
   }
 }
 
