@@ -76,7 +76,9 @@ done
 mkdir "$tmp/lvo"
 sfdc --target=m68k-amigaos --mode=lvo "$here/../Include/SFD/ahi_sub_lib.sfd" \
      --output="$tmp/lvo/ahi_sub_lib.i"
-vasmm68k_mot -m68020 -D__CPU=68020 -Fhunk -nowarn=2064 -quiet -I"$drv/Paula" -I"$tmp" \
+# Ordinary memory instead of the custom chips and the CIA
+sed 's/^custom\tEQU.*/custom\tEQU\t_chips/; s/\$bfe001/_cia/' "$drv/Paula/paula_audio.a" > "$tmp/paula_test.a"
+vasmm68k_mot -m68020 -D__CPU=68020 -Fhunk -nowarn=2064 -quiet -I"$tmp" -I"$drv/Paula" \
     -I"$here/../Include/Asm" -I"$ndk" -o "$tmp/paula.o" "$here/test_paula.a"
 m68k-amigaos-gcc -noixemul -m68020 -std=gnu89 -O1 -Wall -I"$here/../Include/C" \
     "$here/test_paula.c" "$tmp/paula.o" -o "$tmp/testpaula"

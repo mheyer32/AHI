@@ -2855,7 +2855,8 @@ AHIsub_Stop:
 **
 *** AHISB_RECORD
 **
-	btst	#PB_14BIT,p_Flags(a3)		;Sanity check...
+	move.b	p_Flags(a3),d0			;Sanity check...
+	and.b	#PF_14BIT|PF_DMA,d0
 	bne	.dontrecord
 
 	and.w	#~INTF_AUD3,p_IRQMask(a3)

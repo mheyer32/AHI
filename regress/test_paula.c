@@ -1,26 +1,43 @@
-/* The real AHIsub_AllocAudio(), AHIsub_Start() and AHIsub_Stop() of paula.audio,
-   with stand-ins for the libraries they call.
+/* The real code of paula.audio, with stand-ins for the libraries it calls and
+   with ordinary memory instead of the hardware.
 
-   run.sh links this with test_paula.a and runs it under vamos, which ignores
-   the writes to the hardware. */
+   run.sh links this with test_paula.a and runs it under vamos. */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <exec/types.h>
+#include <exec/interrupts.h>
+#include <exec/memory.h>
+#include <exec/tasks.h>
+#include <dos/dos.h>
 #include <graphics/gfxbase.h>
+#include <hardware/cia.h>
+#include <hardware/custom.h>
+#include <hardware/dmabits.h>
+#include <hardware/intbits.h>
 #include <intuition/intuitionbase.h>
 #include <libraries/ahi_sub.h>
 #include <utility/tagitem.h>
 
 #define REG(reg, arg) arg __asm(#reg)
 
-extern const UWORD MinBufferLength, MixTaskPri, MixTask, Input; /* offsets */
+extern const UWORD MinBufferLength, MixTaskPri, MixTask, PlaySoftInt, Input; /* offsets */
 extern ULONG AllocAudio(REG(a1, struct TagItem *tags), REG(a2, struct AHIAudioCtrlDrv *ctrl),
                         REG(a6, void *base));
+extern void  FreeAudio(REG(a2, struct AHIAudioCtrlDrv *ctrl), REG(a6, void *base));
+extern void  DisableAudio(REG(a2, struct AHIAudioCtrlDrv *ctrl), REG(a6, void *base));
+extern void  EnableAudio(REG(a2, struct AHIAudioCtrlDrv *ctrl), REG(a6, void *base));
 extern ULONG Start(REG(d0, ULONG flags), REG(a2, struct AHIAudioCtrlDrv *ctrl), REG(a6, void *base));
 extern void  Stop(REG(d0, ULONG flags), REG(a2, struct AHIAudioCtrlDrv *ctrl), REG(a6, void *base));
+extern void  CreateTable(REG(a0, BYTE (*table)[2]), REG(a1, const UBYTE *calibration));
+extern void  MixerTask(void);
+extern void  Block(REG(d0, ULONG length), REG(d1, ULONG scale), REG(a0, const BYTE *sound),
+                   REG(a1, void *paula), REG(a2, BYTE *buffer));
+
+struct Custom chips;
+struct CIA    cia;
 
 #define VECTORS 160
 
@@ -45,9 +62,10 @@ static struct                                           /* paulaBase */
 
 static const char      *name, *value;                   /* the only variable */
 static struct ViewPort *asked;
-static int              asks, locks, waits;
+static int              asks, locks, waits, forbids;
+static struct Task      task;
 static const char      *owners[4];                      /* of the parallel and serial port */
-static int              bits14 = TRUE;                  /* the mode */
+static int              bits14 = TRUE, dma;             /* the mode */
 static struct AHIAudioCtrlDrv *ctrl;
 static UBYTE           *paula;                          /* its struct paula */
 
@@ -58,9 +76,17 @@ static void missing(void)
 }
 
 static void nothing(void)              { }
+static ULONG zero(void)                { return 0; }
 static ULONG one(void)                 { return 1; }
 
-static void *my_AllocVec(REG(d0, ULONG size)) { return calloc(1, size); }
+static void my_Forbid(void)            { forbids++; }
+static void my_Permit(void)            { forbids--; }
+static struct Task *my_FindTask(void)  { return &task; }
+
+static void *my_AllocVec(REG(d0, ULONG size), REG(d1, ULONG flags))
+{
+  return flags & MEMF_CLEAR ? calloc(1, size) : memset(malloc(size), 0xaa, size);
+}
 
 static ULONG my_GetTagData(REG(d0, Tag tag), REG(d1, ULONG def), REG(a0, struct TagItem *tags))
 {
@@ -103,10 +129,19 @@ static ULONG my_GetVPModeID(REG(a0, struct ViewPort *vp))
   return 0x40000000;                                    /* a graphics card */
 }
 
+/* In AHIsub_Stop(): the task mixes once more before it ends */
 static ULONG my_Wait(REG(d0, ULONG signals))
 {
   waits++;
+  chips.dmacon = DMAF_SETCLR | DMAF_AUDIO;
+  chips.intreq = INTF_SETCLR | INTF_AUD0;
   return signals;
+}
+
+/* In the task: the first signal is from the interrupt */
+static ULONG task_Wait(void)
+{
+  return waits++ ? SIGBREAKF_CTRL_C : SIGBREAKF_CTRL_D;
 }
 
 static const char *my_AllocMiscResource(REG(d0, ULONG unit), REG(a1, const char *who))
@@ -136,10 +171,11 @@ static void set(struct library *lib, int lvo, void *func)
 /* A field of struct paula, as long as it is */
 static LONG alloc(const char *var, const char *val, UWORD offset, int size)
 {
-  static struct TagItem tags[] = { { AHIDB_UserBase + 0 }, { TAG_DONE } };  /* 14 bit */
+  static struct TagItem tags[] = { { AHIDB_UserBase + 0 }, { AHIDB_UserBase + 2 }, { TAG_DONE } };
 
   ctrl = calloc(1, sizeof(struct AHIAudioCtrlDrv));
   tags[0].ti_Data = bits14;
+  tags[1].ti_Data = dma;
   name = var;
   value = val;
   asked = NULL;
@@ -148,7 +184,8 @@ static LONG alloc(const char *var, const char *val, UWORD offset, int size)
 
   ctrl->ahiac_Flags    = AHIACF_STEREO;
   ctrl->ahiac_MixFreq  = 27429;
-  ctrl->ahiac_Channels = 32;
+  ctrl->ahiac_Channels = 4;                             /* the most in a DMA mode */
+  ctrl->ahiac_Sounds   = 1;
   if((AllocAudio(tags, ctrl, base) & AHISF_ERROR) || locks != 0) return -999;
 
   paula = ctrl->ahiac_DriverData;
@@ -168,11 +205,46 @@ static LONG priority(const char *val)
 /* AHI_ControlAudio() stops, and AHI_FreeAudio() again */
 static int stop_twice(void)
 {
+  int off;
+
   if(priority("0") != 0) return 0;
-  *(void **) (paula + MixTask) = &sys;                  /* any address */
+  *(void **) (paula + MixTask) = &task;
   Stop(AHISF_PLAY, ctrl, base);
+  off = chips.dmacon == DMAF_AUDIO && chips.intreq == INTF_AUD0;
   Stop(AHISF_PLAY | AHISF_RECORD, ctrl, base);
-  return waits == 1;
+  return waits == 1 && off;
+}
+
+/* Between AHIsub_Disable() and AHIsub_Enable() the mixer may not run, nor may
+   another task run while it mixes */
+static int disabled(const char *pri)
+{
+  int inside;
+
+  priority(pri);
+  DisableAudio(ctrl, base);
+  inside = forbids;
+  EnableAudio(ctrl, base);
+  return forbids == 0 ? inside : -1;
+}
+
+static int mixing;
+
+static void mix(void)                  { mixing = forbids; }
+
+static int mixes_alone(void)
+{
+  void **const execbase = (void **) 4, *real = *execbase;
+
+  priority("0");
+  ((struct Interrupt *) (paula + PlaySoftInt))->is_Code = mix;
+  task.tc_UserData = paula;
+  waits = 0;
+  set(&sys, 318, task_Wait);
+  *execbase = sys.base;
+  MixerTask();
+  *execbase = real;
+  return waits == 2 && mixing == 1 && forbids == 1;     /* it ends under Forbid() */
 }
 
 static int record_twice(void)
@@ -183,6 +255,66 @@ static int record_twice(void)
   if(Start(AHISF_RECORD, ctrl, base) != AHIE_OK) return 0;
   Stop(AHISF_RECORD, ctrl, base);
   return Start(AHISF_RECORD, ctrl, base) == AHIE_OK;
+}
+
+/* A DMA mode can't record: channel 3 plays */
+static int record_off(void)
+{
+  bits14 = FALSE;
+  dma = TRUE;
+  if(priority("128") != 128) return 0;
+  chips.aud[3].ac_vol = 33;
+  Stop(AHISF_RECORD, ctrl, base);
+  return chips.aud[3].ac_vol == 33;
+}
+
+/* Paula plays 65536 words if AUDxLEN is 0. Follows record_off(). */
+static int short_blocks(void)
+{
+  static const BYTE sound[64];
+  static BYTE       buffer[512];
+  ULONG             length, scale;
+  int               i;
+
+  for(scale = 0; scale < 3; scale++)
+  {
+    for(length = 1; length < 16; length++)
+    {
+      memset(buffer, 0x55, sizeof buffer);
+      Block(length, scale, sound, paula, buffer);
+      if(chips.aud[1].ac_len == 0 || chips.aud[1].ac_len > 8) return 0;
+      for(i = 0; i < chips.aud[1].ac_len * 2; i++) if(buffer[i] != 0) return 0;
+    }
+  }
+  return 1;
+}
+
+/* Channels 0 and 1 play the high byte, 64 times as loud as 2 and 3 the low one */
+static int calibration(void)
+{
+  static UBYTE steps[3 * 256];
+  static BYTE  table[65536][2];
+  int          i, error, worst = 0;
+
+  memset(steps, 0x81, sizeof steps);                    /* what is around the array */
+  memset(steps + 256, 0x40, 256);
+  CreateTable(table, steps + 256);
+  for(i = -32768; i < 32768; i++)
+  {
+    error = abs(table[(UWORD) i][0] * 64 + table[(UWORD) i][1] - i / 4);
+    if(error > worst) worst = error;
+  }
+  if(worst > 1) printf("    wrong by %d of 8192\n", worst);
+  return worst <= 1;
+}
+
+/* AHI_AllocAudio() calls AHIsub_FreeAudio() when it fails */
+static int same_filter(UBYTE state)
+{
+  cia.ciapra = state;
+  if(priority("128") != -999) return 0;
+  FreeAudio(ctrl, base);
+  return cia.ciapra == state;
 }
 
 static int rc = 0;
@@ -199,10 +331,12 @@ int main(void)
 
   make(&sys);
   set(&sys, 96, one);                                   /* FindResident: skip audio.device */
-  set(&sys, 132, nothing);                              /* Forbid */
-  set(&sys, 138, nothing);                              /* Permit */
+  set(&sys, 120, nothing);                              /* Disable */
+  set(&sys, 126, nothing);                              /* Enable */
+  set(&sys, 132, my_Forbid);
+  set(&sys, 138, my_Permit);
   set(&sys, 162, nothing);                              /* SetIntVector */
-  set(&sys, 294, one);                                  /* FindTask */
+  set(&sys, 294, my_FindTask);
   set(&sys, 306, nothing);                              /* SetSignal */
   set(&sys, 318, my_Wait);
   set(&sys, 324, nothing);                              /* Signal */
@@ -242,7 +376,16 @@ int main(void)
                                                     && buffer("65535") == 65535 && buffer("800") == 800);
   report("variable without a number", priority("abc") == 128 && priority("") == 128
                                       && priority("-5") == -5 && priority("0") == 0);
-  report("the mixer task ends once", stop_twice());
+  report("the mixer task ends once, then the sound", stop_twice());
+  report("the mixer task stops for changes", disabled("0") == 1 && disabled("128") == 0);
+  report("the mixer task isn't interrupted", mixes_alone());
   report("Clarity records again", record_twice());
+  report("a DMA mode plays on after AHIC_Record FALSE", record_off());
+  report("the end of a sound in a DMA mode", short_blocks());
+  report("calibrated 14 bit", calibration());
+
+  set(&sys, 96, zero);                                  /* now with audio.device, */
+  set(&sys, 666, zero);                                 /* but without a port */
+  report("the audio filter stays as it was", same_filter(0) && same_filter(CIAF_LED));
   return rc;
 }
