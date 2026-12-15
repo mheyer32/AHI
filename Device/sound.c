@@ -202,11 +202,17 @@ _AHI_SetVol ( UWORD                    channel,
     {
       cd->cd_VolumeLeft  = cd->cd_DelayedVolumeLeft;
       cd->cd_VolumeRight = cd->cd_DelayedVolumeRight;
-      cd->cd_ScaleLeft   = cd->cd_DelayedScaleLeft;
-      cd->cd_ScaleRight  = cd->cd_DelayedScaleRight;
-      cd->cd_AddRoutine  = cd->cd_DelayedAddRoutine;
 
-      cd->cd_AntiClickCount = 0;
+      // cd_DelayedAddRoutine may be for a delayed sound of another type
+      SelectAddRoutine( cd->cd_VolumeLeft,
+                        cd->cd_VolumeRight,
+                        cd->cd_Type,
+                        audioctrl,
+                       &cd->cd_ScaleLeft,
+                       &cd->cd_ScaleRight,
+           (ADDFUNC**) &cd->cd_AddRoutine );
+
+      cd->cd_VolDelayed  = FALSE;
     }
     else
     {
@@ -366,7 +372,7 @@ _AHI_SetFreq ( UWORD                    channel,
                                     cd->cd_LastOffset,
                                     cd->cd_Offset );
 
-      cd->cd_AntiClickCount = 0;
+      cd->cd_FreqDelayed = FALSE;
     }
     else
     {
@@ -577,6 +583,14 @@ _AHI_SetSound ( UWORD                    channel,
         cd->cd_ScaleRight    = cd->cd_DelayedScaleRight;
         cd->cd_AddRoutine    = cd->cd_DelayedAddRoutine;
         cd->cd_Samples       = cd->cd_DelayedSamples;
+
+        // cd_DelayedSamples is for the delayed frequency
+        cd->cd_Add           = cd->cd_DelayedAdd;
+        cd->cd_FreqOK        = cd->cd_DelayedFreqOK;
+
+        cd->cd_VolDelayed    = FALSE;
+        cd->cd_FreqDelayed   = FALSE;
+        cd->cd_SoundDelayed  = FALSE;
         cd->cd_AntiClickCount = 0;
       }
       else

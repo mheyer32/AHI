@@ -58,7 +58,8 @@ do
   m68k-amigaos-gcc -noixemul -m68020 -std=gnu89 -O1 -Wall \
       -I"$tmp/m68k" -I"$dev" -I"$here/../Include/C" \
       "$here/test_addroutines.c" "$tmp/add.o" -o "$tmp/testadd"
-  vamos -C 68020 "$tmp/testadd" || rc=1
+  # By default, all running vamos share one RAM: and the second one fails
+  vamos --vols-base-dir "$tmp/vols" -C 68020 "$tmp/testadd" || rc=1
 done
 
 exit $rc

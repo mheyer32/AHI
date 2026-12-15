@@ -1,4 +1,4 @@
-/* AHI_AllocAudio(), AHI_ControlAudio() and AHI_FreeAudio().
+/* AHI_AllocAudio(), AHI_ControlAudio(), AHI_SetEffect() and delayed changes.
 
    The real audioctrl.c, effectinit.c, sound.c, mixer.c, dspecho.c and
    dspechofuncs.c run on the host. Here are the stand-ins for the mode database
@@ -6,6 +6,7 @@
 
 #include "ahi_def.h"
 #include "audioctrl.h"
+#include "dsp.h"
 #include "header.h"
 #include "mixer.h"
 #include "sound.h"
@@ -141,22 +142,18 @@ static void control(Tag tag, ULONG data)
   AHI_ControlAudio(ctrl, tag, data, TAG_DONE);
 }
 
-static void set_echo(ULONG delay)
-{
-  static struct AHIEffDSPEcho echo;
+static struct AHIEffDSPEcho echo = { AHIET_DSPECHO, 0, 0x8000, 0x8000, 0x4000 };
 
-  echo.ahie_Effect     = AHIET_DSPECHO;
-  echo.ahiede_Delay    = delay;
-  echo.ahiede_Feedback = 0x8000;
-  echo.ahiede_Mix      = 0x8000;
-  echo.ahiede_Cross    = 0x4000;
-  AHI_SetEffect(&echo, ctrl);
+static ULONG set_echo(ULONG delay)
+{
+  echo.ahiede_Delay = delay;
+  return AHI_SetEffect(&echo, ctrl);
 }
 
-static void cancel(ULONG effect)
+static ULONG cancel(ULONG effect)
 {
   effect |= AHIET_CANCEL;
-  AHI_SetEffect(&effect, ctrl);
+  return AHI_SetEffect(&effect, ctrl);
 }
 
 /* What the driver does, over and over */
@@ -270,6 +267,202 @@ static void no_timing(void)
   play_with_echo(BLOCK);
 }
 
+static void echo_twice(void)
+{
+  alloc(TAG_IGNORE, 0, TAG_IGNORE, 0);
+  CHECK(set_echo(1000) == AHIE_OK);
+  CHECK(set_echo(500) == AHIE_OK);
+
+  left = 0;
+  CHECK(set_echo(2000) == AHIE_NOMEM);
+  left = -1;
+  CHECK(ctrl->ahiac_EffDSPEchoStruct->ahiecho_Delay == 500);
+
+  control(AHIC_Play, TRUE);
+  play(5);
+  CHECK(cancel(AHIET_DSPECHO) == AHIE_OK);
+  AHI_FreeAudio(ctrl);
+  CHECK(live == 0);
+}
+
+/* Silence stays silent, and full scale doesn't change its sign */
+static void full_feedback(void)
+{
+  WORD *delayed;
+  int   i, n;
+
+  echo.ahiede_Feedback = echo.ahiede_Mix = 0x10000;
+  echo.ahiede_Cross = 0;
+  alloc(TAG_IGNORE, 0, TAG_IGNORE, 0);
+  set_echo(1000);
+  control(AHIC_Play, TRUE);
+  play(40);
+  n = ctrl->ac.ahiac_BuffSamples * 2;
+  for(i = 0; i < n && buffer[i] == 0; i++);
+  CHECK(i == n);
+
+  delayed = (WORD *) ctrl->ahiac_EffDSPEchoStruct->ahiecho_Buffer;
+  for(i = ctrl->ahiac_EffDSPEchoStruct->ahiecho_BufferSize / 2; i > 0; i--) *delayed++ = 32767;
+  play(5);
+  for(i = 0; i < n && buffer[i] > 0; i++);
+  CHECK(i == n);
+}
+
+static void effect_errors(void)
+{
+  struct AHIEffMasterVolume volume = { AHIET_MASTERVOLUME, 0x20000 };
+  struct { ULONG effect; UWORD channels; UBYTE mask[4]; } mask =
+      { AHIET_DSPMASK, 4, { AHIEDM_WET, AHIEDM_DRY, AHIEDM_WET, AHIEDM_DRY } };
+  ULONG unknown = 999;
+  int   i;
+
+  alloc(TAG_IGNORE, 0, TAG_IGNORE, 0);
+
+  for(i = 0; i < 2; i++)        /* the second time, nothing is new */
+  {
+    CHECK(AHI_SetEffect(&volume, ctrl) == AHIE_OK);
+    CHECK(ctrl->ahiac_SetMasterVolume == 0x20000);
+  }
+  for(i = 0; i < 2; i++)
+  {
+    CHECK(cancel(AHIET_MASTERVOLUME) == AHIE_OK);
+    CHECK(ctrl->ahiac_SetMasterVolume == 0x10000);
+  }
+
+  CHECK(AHI_SetEffect(&mask, ctrl) == AHIE_OK);
+  mask.channels = 3;
+  CHECK(AHI_SetEffect(&mask, ctrl) == AHIE_UNKNOWN);
+  CHECK(cancel(AHIET_DSPMASK) == AHIE_OK);
+
+  CHECK(AHI_SetEffect(&unknown, ctrl) == AHIS_UNKNOWN);
+}
+
+/* Channel 0 changes at a zero-crossing or after 32 samples. These sounds never
+   cross zero, and their memory ends where they end. */
+
+static APTR load(UWORD sound, ULONG type, ULONG length)
+{
+  struct AHISampleInfo info = { type, NULL, length };
+  ULONG size = length * AHI_SampleFrameSize(type);
+
+  info.ahisi_Address = memset(malloc(size), 1, size);
+  CHECK(_AHI_LoadSound(sound, AHIST_SAMPLE, &info, ctrl, AHIBase) == AHIE_OK);
+  return info.ahisi_Address;
+}
+
+static void set_sound(UWORD sound, ULONG flags)
+{
+  _AHI_SetSound(0, sound, 0, 0, ctrl, flags, AHIBase);
+}
+
+static void set_freq(ULONG freq, ULONG flags)
+{
+  _AHI_SetFreq(0, freq, ctrl, flags, AHIBase);
+}
+
+static void set_vol(Fixed volume, ULONG flags)
+{
+  _AHI_SetVol(0, volume, 0x8000, ctrl, flags, AHIBase);
+}
+
+static struct AHIChannelData *cd;
+
+/* Sound 0 plays */
+static void start(void)
+{
+  cd = ctrl->ahiac_ChannelDatas;
+  set_freq(RATE, AHISF_IMM);
+  set_vol(0x10000, AHISF_IMM);
+  set_sound(0, AHISF_IMM);
+  control(AHIC_Play, TRUE);
+  play(1);
+}
+
+static int nothing_waits(void)
+{
+  return !cd->cd_VolDelayed && !cd->cd_FreqDelayed && !cd->cd_SoundDelayed;
+}
+
+/* Sound 1 waits, is stopped, starts again, ends and is freed. It must not come
+   back with the next change. */
+static void stop_waiting(void)
+{
+  APTR data[2];
+
+  alloc(AHIA_AntiClickSamples, 32, TAG_IGNORE, 0);
+  data[0] = load(0, AHIST_M16S, 5000);
+  data[1] = load(1, AHIST_M16S, 5000);
+  start();
+
+  set_sound(1, AHISF_IMM);
+  CHECK(cd->cd_SoundDelayed);
+  set_sound(AHI_NOSOUND, AHISF_IMM);
+  set_sound(1, AHISF_IMM);
+  set_sound(0, AHISF_NONE);
+  play(6);
+  CHECK(cd->cd_DataStart == data[0]);
+  _AHI_UnloadSound(1, ctrl, AHIBase);
+  free(data[1]);
+
+  set_vol(0x8000, AHISF_IMM);
+  play(1);
+  CHECK(cd->cd_DataStart == data[0]);
+}
+
+/* A sound starts at once while a lower frequency waits */
+static void freq_waits(void)
+{
+  int i;
+
+  for(i = 0; i < 2; i++)
+  {
+    alloc(AHIA_AntiClickSamples, 32, TAG_IGNORE, 0);
+    load(0, AHIST_M16S, 600);
+    load(1, AHIST_M16S, 600);
+    start();
+
+    set_freq(RATE / 4, AHISF_IMM);
+    set_vol(0x8000, AHISF_IMM);
+    CHECK(cd->cd_FreqDelayed && cd->cd_VolDelayed);
+    if(i) set_sound(AHI_NOSOUND, AHISF_IMM);
+    set_sound(1, i ? AHISF_IMM : AHISF_IMM | AHISF_NODELAY);
+    CHECK(nothing_waits());
+    play(3);
+    CHECK(cd->cd_Add == (Fixed64) 0x4000 << 16);
+  }
+
+  set_freq(0, AHISF_IMM);
+  set_sound(0, AHISF_IMM | AHISF_NODELAY);
+  CHECK(!cd->cd_FreqOK);
+}
+
+/* The volume or the frequency changes at once while a sound of another type
+   waits */
+static void sound_waits(void)
+{
+  APTR data[2], routine;
+
+  alloc(AHIA_AntiClickSamples, 32, TAG_IGNORE, 0);
+  data[0] = load(0, AHIST_M8S, 5000);
+  data[1] = load(1, AHIST_M16S, 5000);
+  start();
+  routine = cd->cd_AddRoutine;
+
+  set_vol(0x4000, AHISF_IMM);
+  set_sound(1, AHISF_IMM);
+  set_vol(0x8000, AHISF_IMM | AHISF_NODELAY);
+  CHECK(cd->cd_AddRoutine == routine && !cd->cd_VolDelayed);
+  play(1);
+  CHECK(cd->cd_DataStart == data[1] && cd->cd_AddRoutine != routine && nothing_waits());
+
+  set_freq(RATE / 4, AHISF_IMM);
+  set_sound(0, AHISF_IMM);
+  set_freq(RATE / 2, AHISF_IMM | AHISF_NODELAY);
+  CHECK(!cd->cd_FreqDelayed);
+  play(1);
+  CHECK(cd->cd_DataStart == data[0] && cd->cd_AddRoutine == routine && nothing_waits());
+}
+
 const struct Test tests[] =
 {
   { "AHI_AllocAudio() fails and cleans up",   no_memory },
@@ -277,5 +470,11 @@ const struct Test tests[] =
   { "AHIA_PlayerFunc is taken away",          no_player },
   { "the latest AHIAudioCtrl",                latest },
   { "a driver that decides the buffer size",  no_timing },
+  { "AHIET_DSPECHO replaces AHIET_DSPECHO",   echo_twice },
+  { "AHIET_DSPECHO with full feedback",       full_feedback },
+  { "errors of AHI_SetEffect()",              effect_errors },
+  { "a sound is stopped while it waits",      stop_waiting },
+  { "a sound starts before the frequency changes", freq_waits },
+  { "the volume changes before a sound starts", sound_waits },
   { NULL }
 };
