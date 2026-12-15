@@ -1250,10 +1250,6 @@ AHIsub_AllocAudio:
 	move.w	#INTF_AUD0,p_Channels+channel_SIZEOF*1+ch_IntMask(a3)
 	move.w	#INTF_AUD2,p_Channels+channel_SIZEOF*2+ch_IntMask(a3)
 	move.w	#INTF_AUD3,p_Channels+channel_SIZEOF*3+ch_IntMask(a3)
-	move.w	#0,p_Channels+channel_SIZEOF*0+ch_Stereo(a3)
-	move.w	#1,p_Channels+channel_SIZEOF*1+ch_Stereo(a3)
-	move.w	#1,p_Channels+channel_SIZEOF*2+ch_Stereo(a3)
-	move.w	#0,p_Channels+channel_SIZEOF*3+ch_Stereo(a3)
 	bra	.storedbase
 .swapchannels
 	move.l	#custom+AUD0,p_Channels+channel_SIZEOF*0+ch_RegBase(a3)
@@ -1268,12 +1264,9 @@ AHIsub_AllocAudio:
 	move.w	#INTF_AUD1,p_Channels+channel_SIZEOF*1+ch_IntMask(a3)
 	move.w	#INTF_AUD3,p_Channels+channel_SIZEOF*2+ch_IntMask(a3)
 	move.w	#INTF_AUD2,p_Channels+channel_SIZEOF*3+ch_IntMask(a3)
-	move.w	#1,p_Channels+channel_SIZEOF*0+ch_Stereo(a3)
-	move.w	#0,p_Channels+channel_SIZEOF*1+ch_Stereo(a3)
-	move.w	#0,p_Channels+channel_SIZEOF*2+ch_Stereo(a3)
-	move.w	#1,p_Channels+channel_SIZEOF*3+ch_Stereo(a3)
 .storedbase
-
+	move.w	#1,p_Channels+channel_SIZEOF*1+ch_Stereo(a3)	;0 and 2 are on the left
+	move.w	#1,p_Channels+channel_SIZEOF*3+ch_Stereo(a3)
 
 	moveq	#0,d0
 	bra	.exit

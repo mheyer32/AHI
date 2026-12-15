@@ -17,6 +17,7 @@
 	xdef	_MixTask
 	xdef	_PlaySoftInt
 	xdef	_Input
+	xdef	_Stereo
 
 	include	"paula_test.a"			;paula_audio.a, see run.sh
 
@@ -72,3 +73,8 @@ _PlaySoftInt:
 	dc.w	p_PlaySoftInt
 _Input:
 	dc.w	p_Input
+_Stereo:
+	dc.w	p_Channels+channel_SIZEOF*0+ch_Stereo
+	dc.w	p_Channels+channel_SIZEOF*1+ch_Stereo
+	dc.w	p_Channels+channel_SIZEOF*2+ch_Stereo
+	dc.w	p_Channels+channel_SIZEOF*3+ch_Stereo

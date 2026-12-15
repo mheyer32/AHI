@@ -23,7 +23,7 @@
 
 #define REG(reg, arg) arg __asm(#reg)
 
-extern const UWORD MinBufferLength, MixTaskPri, MixTask, PlaySoftInt, Input; /* offsets */
+extern const UWORD MinBufferLength, MixTaskPri, MixTask, PlaySoftInt, Input, Stereo[4]; /* offsets */
 extern ULONG AllocAudio(REG(a1, struct TagItem *tags), REG(a2, struct AHIAudioCtrlDrv *ctrl),
                         REG(a6, void *base));
 extern void  FreeAudio(REG(a2, struct AHIAudioCtrlDrv *ctrl), REG(a6, void *base));
@@ -289,6 +289,17 @@ static int short_blocks(void)
   return 1;
 }
 
+/* Even channels are on the left, and play the left half of a stereo sound.
+   Follows record_off(), too. */
+static int sides(const char *swap)
+{
+  int i;
+
+  if(alloc("AHIpaulaSwapChannels", swap, Stereo[0], 2) != 0) return 0;
+  for(i = 1; i < 4; i++) if(*(WORD *) (paula + Stereo[i]) != (i & 1)) return 0;
+  return 1;
+}
+
 /* Channels 0 and 1 play the high byte, 64 times as loud as 2 and 3 the low one */
 static int calibration(void)
 {
@@ -382,6 +393,7 @@ int main(void)
   report("Clarity records again", record_twice());
   report("a DMA mode plays on after AHIC_Record FALSE", record_off());
   report("the end of a sound in a DMA mode", short_blocks());
+  report("the sides of stereo sounds in a DMA mode", sides("0") && sides("1"));
   report("calibrated 14 bit", calibration());
 
   set(&sys, 96, zero);                                  /* now with audio.device, */
