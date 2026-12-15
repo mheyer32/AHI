@@ -126,9 +126,7 @@ PSE\@
 	include	utility/utility.i
 	include	utility/hooks.i
 
-	include resources/card.i
-	;include	lvo/cardres_lib.i
-
+	include	lvo/cardres_lib.i
 	include	lvo/dos_lib.i
 	include	lvo/exec_lib.i
 	include	lvo/graphics_lib.i
