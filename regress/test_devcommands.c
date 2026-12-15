@@ -1,13 +1,17 @@
-/* CMD_FLUSH, CMD_RESET, AbortIO(), CMD_STOP/CMD_START and CMD_READ on one unit.
+/* CMD_FLUSH, CMD_RESET, AbortIO(), CMD_STOP/CMD_START and CMD_READ on one unit,
+   and OpenDevice() when something is missing.
 
    The real device.c, devcommands.c, misc.c and devsupp.c run on the host. Here
    are the stand-ins for exec, dos, iffparse, AHI and a driver, a unit process
    that runs when pump() is called, and the tests. Every test has its own
    process, so one that hangs or crashes doesn't hide the others. */
 
+#include <sanitizer/asan_interface.h>
+
 #include "ahi_def.h"
 #include "device.h"
 #include "devcommands.h"
+#include "gateway.h"
 #include "header.h"
 #include "misc.h"
 
@@ -38,12 +42,14 @@ const char           DevName[] = "ahi.device";
 enum MixBackend_t    MixBackend = MB_NATIVE;
 
 static int                failed, live, plays, play_disabled, disabled;
-static int                fail_alloc, fail_effect;
+static int                fail_alloc, fail_effect, forbidden;
+static int                left = -1;    /* so many got() succeed, the next one fails */
 static char               order[64];    /* F: FreeAudio, R: read prefs, A: AllocAudio */
 static struct Hw         *hw;           /* the only one; NULL: not allocated */
 static struct AHIUnitPrefs prefs;
-static struct AHIDevUnit *unit;
-static struct Task        client, process, *me = &client;
+static struct AHIDevUnit *unit, *opened;
+static struct Task        client, *me = &client;
+static struct Process     process;
 static struct List        replied;
 static ULONG              signals;
 
@@ -101,16 +107,33 @@ struct Node *RemTail(struct List *l)
   return n;
 }
 
-APTR AllocVec(ULONG size, ULONG flags) { live++; return calloc(1, size); }
+static int got(void)                   { return left < 0 || left-- > 0; }
+
+APTR AllocVec(ULONG size, ULONG flags) { return got() ? live++, calloc(1, size) : NULL; }
 void FreeVec(APTR p)                   { if(p) live--; free(p); }
+BYTE AllocSignal(LONG n)               { return got() ? 16 + (live++ & 7) : -1; }
+void FreeSignal(LONG n)                { if(n != -1) live--; }
 
 struct Task *FindTask(APTR name)       { return me; }
 int  SetTaskPri()                      { return 0; }
 void Disable()                         { }
 void Enable()                          { }
+void Forbid()                          { forbidden = 1; }
+void ObtainSemaphore()                 { }
+void ReleaseSemaphore()                { }
 void Signal(struct Task *t, ULONG s)   { signals |= s; }
-int  Wait()  { printf("    blocked on the semaphore\n"); fflush(stdout); abort(); }
+ULONG SetSignal()                      { return 0; }
 void Alert() { printf("    semaphore corrupt\n"); fflush(stdout); abort(); }
+
+/* Nobody else runs: a semaphore would never come, other signals all come at
+   once, so that DevProc() starts and ends in one go. */
+ULONG Wait(ULONG mask)
+{
+  if(mask != SIGF_SINGLE) return mask;
+  printf("    blocked on the semaphore\n");
+  fflush(stdout);
+  abort();
+}
 
 void PutMsg(struct MsgPort *p, struct Message *m)
 {
@@ -123,9 +146,66 @@ struct Message *GetMsg(struct MsgPort *p)
   return (struct Message *) RemHead(&p->mp_MsgList);
 }
 
+struct MsgPort *CreateMsgPort(void)
+{
+  struct MsgPort *p = AllocVec(sizeof(struct MsgPort), 0);
+
+  if(p) NewList(&p->mp_MsgList);
+  return p;
+}
+
+void DeleteMsgPort(struct MsgPort *p) { FreeVec(p); }
+
+struct Process *CreateNewProcTags()
+{
+  if(!got()) return NULL;
+  NewList(&process.pr_MsgPort.mp_MsgList);
+  return &process;
+}
+
+void m68k_DevProc(void) { DevProc(); }
+
+/* When the client waits, its new process runs */
+void WaitPort(struct MsgPort *p)
+{
+  if(me == &client)
+  {
+    me = &process.pr_Task;
+    m68k_DevProc();
+    me = &client;
+    forbidden = 0;
+    ASAN_UNPOISON_MEMORY_REGION(opened, sizeof(struct AHIDevUnit));
+  }
+  CHECK(p->mp_MsgList.lh_Head->ln_Succ);
+}
+
+/* DevProc() answers its startup message. If it has failed, the client may free
+   the unit at once and the device may be unloaded when Forbid() ends. */
+static void started(struct Message *m)
+{
+  opened = *(struct AHIDevUnit **) (m + 1);
+  PutMsg(m->mn_ReplyPort, m);
+
+  if(opened->Process)
+  {
+    CHECK(hw != NULL);
+  }
+  else
+  {
+    CHECK(forbidden);
+    ASAN_POISON_MEMORY_REGION(opened, sizeof(struct AHIDevUnit));
+  }
+}
+
 void ReplyMsg(struct Message *m)
 {
   struct Io *q = (struct Io *) m;
+
+  if(m->mn_ReplyPort)
+  {
+    started(m);
+    return;
+  }
 
   q->replies++;
   q->nest = unit->Lock.ss_NestCount;
@@ -185,7 +265,7 @@ struct AHIAudioCtrl *AHI_AllocAudioA(struct TagItem *t)
 
   note('A');
   CHECK(hw == NULL);
-  if(fail_alloc) return NULL;
+  if(fail_alloc || !got()) return NULL;
 
   hw = calloc(1, sizeof(struct Hw));
   hw->a.ahiac_SubLib = &sublib;
@@ -238,7 +318,7 @@ ULONG AHI_ControlAudioA(APTR ctrl, struct TagItem *t)
 ULONG AHI_SetEffect(ULONG *effect, APTR ctrl)
 {
   valid(ctrl);
-  return fail_effect && *effect == AHIET_CHANNELINFO;
+  return *effect == AHIET_CHANNELINFO && (fail_effect || !got());
 }
 
 ULONG AHI_LoadSound(UWORD sound, ULONG type, APTR info, APTR ctrl)
@@ -286,6 +366,11 @@ void AHIsub_Enable(APTR ctrl)  { valid(ctrl); disabled--; }
 ULONG AHI_SampleFrameSize(ULONG type) { return type == AHIST_S16S ? 4 : 0; }
 ULONG AHI_BestAudioIDA(struct TagItem *t) { return AHI_INVALID_ID; }
 void  KPrintFArgs(UBYTE *fmt, ULONG *args) { }
+ULONG AHI_NextAudioID()   { return 0; }
+ULONG AHI_LoadModeFile()  { return AHIE_OK; }
+int   EasyRequestArgs()   { return 0; }
+ULONG HookEntry()         { return 0; }
+BPTR  _DevExpunge(struct AHIBase *device) { return 0; }
 
 /*** The unit, its process and the interrupts *********************************/
 
@@ -315,7 +400,7 @@ static void setup(void)
   unit->ChannelInfoStruct = AllocVec(
       sizeof(struct AHIEffChannelInfo) + unit->Channels * sizeof(ULONG), 0);
   unit->RecordHook.h_Data = unit->SoundHook.h_Data = unit;
-  unit->Master = (struct Process *) &process;
+  unit->Master = &process;
   unit->RecordSignal = 1;
   unit->SampleSignal = 2;
   unit->Unit.unit_OpenCnt = 1;
@@ -331,7 +416,7 @@ static void pump(void)
   struct AHIRequest *ioreq;
   ULONG s;
 
-  me = &process;
+  me = &process.pr_Task;
   do
   {
     s = signals;
@@ -666,6 +751,33 @@ static void short_read(void)
   CHECK(!unit->IsRecording && !hw->recording);
 }
 
+/* Each of the 11 things that a unit needs is missing once */
+static void open_fails(void)
+{
+  struct AHIRequest q;
+  int i;
+
+  FreeHardware(unit, AHIBase);
+  memset(&q, 0, sizeof(q));
+  q.ahir_Std.io_Message.mn_Length = sizeof(q);
+
+  for(i = 0; i < 11; i++)
+  {
+    left = i;
+    CHECK(_DevOpen(&q, 0, 0, AHIBase) == IOERR_OPENFAIL);
+    CHECK(live == 0 && hw == NULL);
+    CHECK(base.ahib_DevUnits[0] == NULL && base.ahib_Library.lib_OpenCnt == 0);
+  }
+
+  left = 11;
+  CHECK(_DevOpen(&q, 0, 0, AHIBase) == 0);
+  CHECK(base.ahib_DevUnits[0] != NULL && base.ahib_Library.lib_OpenCnt == 1);
+  left = -1;
+  _DevClose(&q, AHIBase);
+  CHECK(live == 0 && hw == NULL);
+  CHECK(base.ahib_DevUnits[0] == NULL && base.ahib_Library.lib_OpenCnt == 0);
+}
+
 int main(void)
 {
   static const struct { const char *name; void (*func)(void); } tests[] =
@@ -677,7 +789,8 @@ int main(void)
     { "CMD_RESET without getting hardware",     reset_fails },
     { "CMD_READ after recording has stopped",   read_after_pause },
     { "two CMD_READs from one buffer",          two_readers },
-    { "recording stops after a short CMD_READ", short_read }
+    { "recording stops after a short CMD_READ", short_read },
+    { "OpenDevice() fails and cleans up",       open_fails }
   };
   int i, status, rc = 0;
 

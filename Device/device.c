@@ -519,7 +519,10 @@ InitUnit ( ULONG unit,
       }
 
       if(!iounit->Process)
+      {
+        FreeVec(iounit->Voices);
         FreeVec(iounit);
+      }
       else
         AHIBase->ahib_DevUnits[unit] = iounit;
 
@@ -935,12 +938,12 @@ DevProc( void )
     }
   }
 
-  /* Reply to our startup message */
-  ReplyMsg(&sm->Msg);
-
   if(iounit->Process)
   {
     ULONG  waitmask,signals;
+
+    /* Reply to our startup message */
+    ReplyMsg(&sm->Msg);
 
     waitmask = (1L << signalbit)
              | SIGBREAKF_CTRL_E    // Dummy signal to wake up task
@@ -998,10 +1001,16 @@ DevProc( void )
   iounit->PlaySignal = -1;
   FreeVec(iounit->ChannelInfoStruct);
 
+  // The receiver frees iounit and may unload this code
+  Forbid();
+
   if(iounit->Process)
   {
-    Forbid();
     Signal((struct Task *) iounit->Process, 1UL << iounit->SyncSignal);
+  }
+  else
+  {
+    ReplyMsg(&sm->Msg);
   }
   FreeSignal(signalbit);
 }
