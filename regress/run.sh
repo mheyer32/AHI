@@ -44,6 +44,8 @@ rc=0
 host "$here/test_devcommands.c" "$dev/devcommands.c" "$dev/misc.c" "$dev/devsupp.c" \
      "$dev/sound.c" "$dev/mixer.c" "$tmp/table.c" "$dev"/addroutines_*.c
 host "$here/test_modes.c" "$dev/database.c"
+host "$here/test_audio.c" "$dev/audioctrl.c" "$dev/effectinit.c" "$dev/sound.c" "$dev/mixer.c" \
+     "$dev/dspecho.c" "$dev/dspechofuncs.c" "$dev/misc.c" "$tmp/table.c" "$dev"/addroutines_*.c
 
 # addroutines_68k.s has its own code for the 68060; the 68020 runs both
 mkdir "$tmp/m68k"

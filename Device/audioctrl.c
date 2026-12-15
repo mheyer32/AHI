@@ -73,6 +73,10 @@ RecalcBuff ( Fixed freq, struct AHIPrivAudioCtrl *audioctrl )
   // Sanity check
   if(freq == 0) return 0;
 
+  // The buffers are made for the lowest frequency
+  if(freq < audioctrl->ac.ahiac_MinPlayerFreq)
+    freq = audioctrl->ac.ahiac_MinPlayerFreq;
+
   audioctrl->ac.ahiac_BuffSamples = (audioctrl->ac.ahiac_MixFreq << 8) /
                                     (freq >> 8);
 
@@ -220,6 +224,9 @@ CreateAudioCtrl(struct TagItem *tags)
       audioctrl->ac.ahiac_MinPlayerFreq <<= 16;
     if(audioctrl->ac.ahiac_MaxPlayerFreq < 65536)
       audioctrl->ac.ahiac_MaxPlayerFreq <<= 16;
+
+    if(audioctrl->ac.ahiac_MinPlayerFreq > audioctrl->ac.ahiac_PlayerFreq)
+      audioctrl->ac.ahiac_MinPlayerFreq = audioctrl->ac.ahiac_PlayerFreq;
 
     if(audioctrl->ac.ahiac_AntiClickSamples == ~0UL)
       audioctrl->ac.ahiac_AntiClickSamples = 
@@ -611,6 +618,8 @@ _AHI_AllocAudioA( struct TagItem* tags,
       size +=7;
       size &= ~7;  // byte align
 
+      audioctrl->ac.ahiac_MaxBuffSamples=audioctrl->ac.ahiac_BuffSamples;
+      audioctrl->ac.ahiac_BuffSize=size;
       audioctrl->ahiac_BuffSizeNow=size;
     }
 
@@ -749,6 +758,9 @@ _AHI_FreeAudio( struct AHIPrivAudioCtrl* audioctrl,
 
   if(audioctrl)
   {
+    if(AHIBase->ahib_AudioCtrl == audioctrl)
+      AHIBase->ahib_AudioCtrl = NULL;
+
     if((AHIsubBase=audioctrl->ahiac_SubLib))
     {
 #ifdef __AMIGAOS4__
@@ -854,7 +866,6 @@ _AHI_KillAudio( struct AHIBase* AHIBase )
   }
 
   AHI_FreeAudio(AHIBase->ahib_AudioCtrl);
-  AHIBase->ahib_AudioCtrl=NULL;
   return 0;
 }
 
@@ -994,7 +1005,9 @@ _AHI_ControlAudioA( struct AHIPrivAudioCtrl* audioctrl,
       update=TRUE;
       break;
     case AHIA_PlayerFunc:
-      audioctrl->ac.ahiac_PlayerFunc=(struct Hook *) tag->ti_Data;
+      // In one go: the driver may be calling it
+      audioctrl->ac.ahiac_PlayerFunc= tag->ti_Data
+          ? (struct Hook *) tag->ti_Data : (struct Hook *) &DefPlayerHook;
       update=TRUE;
       break;
     case AHIA_PlayerFreq:

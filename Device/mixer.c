@@ -206,6 +206,10 @@ InitMixroutine( struct AHIPrivAudioCtrl *audioctrl )
       sd++;
     }
   }
+  else
+  {
+    return FALSE;       // AHI_FreeAudio() calls CleanUpMixroutine()
+  }
 
 
   switch( MixBackend )
