@@ -2361,12 +2361,15 @@ AHIsub_Start:
 	tst.b	p_Parallel(a3)			;Parrallel port allocated?
 	beq	.error_unknown
 
+	tst.l	p_SerBitsUser(a3)		;Still ours from the last start?
+	beq	.gotserbits
 	move.l	pb_MiscResource(a5),a6
 	move.l	#MR_SERIALBITS,d0	; allocate serial port control lines
 	lea	IDString(pc),a1
 	jsr	MR_ALLOCMISCRESOURCE(a6)
 	move.l	d0,p_SerBitsUser(a3)
 	bne	.error_unknown
+.gotserbits
 
 	lea	p_RecIntData(a3),a1
 	move.l	a1,IS_DATA+p_RecInt(a3)
