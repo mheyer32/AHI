@@ -115,10 +115,11 @@ _DevBeginIO( struct AHIRequest* ioreq,
   switch(ioreq->ahir_Std.io_Command)
   {
 
-// Immediate commands
+// Immediate and unknown commands
     case NSCMD_DEVICEQUERY:
     case CMD_STOP:
     case CMD_FLUSH:
+    default:
       PerformIO(ioreq,AHIBase);
       break;
 
@@ -129,12 +130,6 @@ _DevBeginIO( struct AHIRequest* ioreq,
     case CMD_START:
       ioreq->ahir_Std.io_Flags &= ~IOF_QUICK;
       PutMsg(&ioreq->ahir_Std.io_Unit->unit_MsgPort,&ioreq->ahir_Std.io_Message);
-      break;
-
-// Unknown commands
-    default:
-      ioreq->ahir_Std.io_Error = IOERR_NOCMD;
-      TermIO(ioreq,AHIBase);
       break;
   }
 }

@@ -1176,6 +1176,20 @@ static void keep_channel(void)
   }
 }
 
+/* A command that ahi.device doesn't have, in a copy of a write that is being played */
+static void unknown_command(void)
+{
+  struct Io *w = run(CMD_WRITE, 4), copy = *w;
+
+  copy.r.ahir_Std.io_Command = CMD_CLEAR;
+  _DevBeginIO(&copy.r, AHIBase);
+  CHECK(done(&copy, IOERR_NOCMD));
+  CHECK(live == 1);                     /* what belongs to w is still there */
+  mix();
+  sound_ends(0);
+  CHECK(done(w, AHIE_OK));
+}
+
 /* The unit process hasn't seen them yet */
 static void at_port(void)
 {
@@ -1564,6 +1578,7 @@ const struct Test tests[] =
   { "CMD_WRITE linked to a sound that has just ended", link_to_ended },
   { "a write takes the channel of another",   take_channel },
   { "a write that has ended has no channel",  keep_channel },
+  { "an unknown command in a copy of a write", unknown_command },
   { "AbortIO() and CMD_FLUSH at the port",    at_port },
   { "AbortIO() of linked writes",             abort_linked },
   { "the volume of linked writes",            linked_volume },
