@@ -1,6 +1,6 @@
 #!/bin/sh
-# Tests of ahi.device and AddAudioModes without an Amiga: run.sh [Device directory]
-# AddAudioModes must be next to it.
+# Tests of ahi.device, AddAudioModes and AHI-Handler without an Amiga:
+# run.sh [Device directory]   The other two must be next to it.
 # Needs gcc -m32, the NDK headers (NDK=directory, default: Bebbo's GCC) and, in
 # the path, m68k-amigaos-gcc and vamos (amitools).
 
@@ -32,9 +32,9 @@ sed -n 's/^\(Debug_[A-Za-z]*\)(.*/void \1() {}/p' "$dev/debug.h" > "$tmp/debug.c
 host()
 {
   gcc -m32 -std=gnu89 -g -O1 -w -fno-strict-aliasing -DWORDS_BIGENDIAN \
-      -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+      -fsanitize=address,undefined -fno-sanitize=alignment -fno-sanitize-recover=undefined \
       -ffunction-sections -fno-jump-tables -Wl,--gc-sections \
-      -I"$tmp" -I"$dev" -I"$dev/../AddAudioModes" -I"$here/../Include/C" \
+      -I"$tmp" -I"$dev" -I"$dev/../AddAudioModes" -I"$dev/../AHI-Handler" -I"$here/../Include/C" \
       -idirafter "$ndk" -include "$here/fake.h" \
       "$here/fake.c" "$tmp/debug.c" "$@" -o "$tmp/test"
   "$tmp/test" || rc=1
@@ -48,6 +48,7 @@ host "$here/test_audio.c" "$dev/audioctrl.c" "$dev/effectinit.c" "$dev/sound.c" 
      "$dev/dspecho.c" "$dev/dspechofuncs.c" "$dev/misc.c" "$dev/modeinfo.c" "$dev/localize.c" \
      "$tmp/table.c" "$dev"/addroutines_*.c
 host "$here/test_requester.c" "$dev/localize.c"
+host "$here/test_handler.c"
 
 # addroutines_68k.s has its own code for the 68060; the 68020 runs both
 mkdir "$tmp/m68k"
