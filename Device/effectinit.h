@@ -25,17 +25,14 @@
 
 #include "ahi_def.h"
 
-BOOL 
-update_MasterVolume ( struct AHIPrivAudioCtrl *audioctrl );
-
-BOOL
+ULONG
 update_DSPEcho ( struct AHIEffDSPEcho *echo,
                  struct AHIPrivAudioCtrl *audioctrl );
 
 void
 free_DSPEcho ( struct AHIPrivAudioCtrl *audioctrl );
 
-BOOL 
+ULONG
 update_DSPMask ( struct AHIEffDSPMask *mask,
                  struct AHIPrivAudioCtrl *audioctrl );
 

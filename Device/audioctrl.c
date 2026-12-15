@@ -200,7 +200,6 @@ CreateAudioCtrl(struct TagItem *tags)
 
     audioctrl->ahiac_MasterVolume=0x00010000;
     audioctrl->ahiac_SetMasterVolume=0x00010000;
-    audioctrl->ahiac_EchoMasterVolume=0x00010000;
 
     if(audioctrl->ahiac_AudioID == AHI_DEFAULT_ID)
       audioctrl->ahiac_AudioID = AHIBase->ahib_AudioMode;

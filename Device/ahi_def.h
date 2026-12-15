@@ -264,7 +264,6 @@ struct AHIPrivAudioCtrl
   ULONG                      ahiac_AudioID;
   Fixed                      ahiac_MasterVolume;    /* Real */
   Fixed                      ahiac_SetMasterVolume; /* Set by user */
-  Fixed                      ahiac_EchoMasterVolume;/* Set by dspecho */
   struct AHIEffOutputBuffer* ahiac_EffOutputBufferStruct;
   struct Echo*               ahiac_EffDSPEchoStruct;
   struct AHIEffChannelInfo*  ahiac_EffChannelInfoStruct;

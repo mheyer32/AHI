@@ -776,22 +776,15 @@ _AHI_SetEffect( ULONG*                   effect,
     {
       struct AHIEffMasterVolume *emv = (struct AHIEffMasterVolume *) effect;
       
-      if(audioctrl->ahiac_SetMasterVolume != emv->ahiemv_Volume)
-      {
-        audioctrl->ahiac_SetMasterVolume = emv->ahiemv_Volume;
-        rc = update_MasterVolume( audioctrl );
-      }
+      audioctrl->ahiac_SetMasterVolume = emv->ahiemv_Volume;
+      rc = AHIE_OK;
       break;
     }
 
     case AHIET_MASTERVOLUME|AHIET_CANCEL:
-
-      if(audioctrl->ahiac_SetMasterVolume != 0x10000)
-      {
-        audioctrl->ahiac_SetMasterVolume = 0x10000;
-        rc = update_MasterVolume( audioctrl );
-      }
-      break;    
+      audioctrl->ahiac_SetMasterVolume = 0x10000;
+      rc = AHIE_OK;
+      break;
 
   /*
    *  OUTPUTBUFFER
