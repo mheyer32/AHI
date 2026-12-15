@@ -46,7 +46,7 @@ struct Library *OpenLibrary(const char *name, ULONG version)
 {
   static struct Library lib;
 
-  CHECK(strcmp(name, "DEVS:AHI/test.audio") == 0);
+  if(strcmp(name, "DEVS:AHI/test.audio") != 0) return NULL;
   return got() ? live++, &lib : NULL;
 }
 
@@ -54,6 +54,7 @@ void CloseLibrary()                    { live--; }
 
 BOOL AddPart(char *dir, const char *file, ULONG size)
 {
+  if(strlen(dir) + 1 + strlen(file) >= size) return FALSE;
   strcat(strcat(dir, "/"), file);
   return TRUE;
 }
@@ -76,13 +77,16 @@ struct AHI_AudioDatabase *LockDatabase(void)
 
 void UnlockDatabase()                  { live--; }
 
+static const char *driver_name = "test";
+
 struct TagItem *GetDBTagList(struct AHI_AudioDatabase *db, ULONG id)
 {
   static struct TagItem mode[] =
   {
     { AHIDB_Volume, TRUE }, { AHIDB_Panning, TRUE }, { AHIDB_Stereo, TRUE },
-    { AHIDB_HiFi, TRUE },   { AHIDB_Driver, (ULONG) "test" }, { TAG_DONE }
+    { AHIDB_HiFi, TRUE },   { AHIDB_Driver },         { TAG_DONE }
   };
+  mode[4].ti_Data = (ULONG) driver_name;
   return mode;
 }
 
@@ -111,6 +115,33 @@ ULONG AHIsub_SetSound()                { return AHIS_UNKNOWN; }
 ULONG AHIsub_SetEffect()               { return AHIS_UNKNOWN; }
 ULONG AHIsub_LoadSound()               { return AHIS_UNKNOWN; }
 ULONG AHIsub_UnloadSound()             { return AHIS_UNKNOWN; }
+
+/* Drivers use the arguments as indexes without a check. This one has no inputs. */
+LONG AHIsub_GetAttr(ULONG attribute, LONG arg, LONG def)
+{
+  static const ULONG frequencies[] = { 8000, 22050, 44100 };
+  static const char *outputs[] = { "Line", "Speaker" };
+
+  switch(attribute)
+  {
+    case AHIDB_Frequencies: return 3;
+    case AHIDB_Frequency:   return frequencies[arg];
+    case AHIDB_Outputs:     return 2;
+    case AHIDB_Output:      return (LONG) outputs[arg];
+  }
+  return def;
+}
+
+struct Library *LocaleBase;
+STRPTR GetCatalogStr()                 { return NULL; }
+
+struct TagItem *FindTagItem(Tag tag, struct TagItem *tags)
+{
+  struct TagItem *t;
+
+  while((t = NextTagItem(&tags)) && t->ti_Tag != tag);
+  return t;
+}
 
 /*** AHI **********************************************************************/
 
@@ -464,6 +495,37 @@ static void sound_waits(void)
   CHECK(cd->cd_DataStart == data[0] && cd->cd_AddRoutine == routine && nothing_waits());
 }
 
+static ULONG attr(Tag arg, ULONG index, Tag tag, APTR result)
+{
+  return _AHI_GetAudioAttrsA(AHI_INVALID_ID, ctrl, TAGS(AHIDB_BufferLen, 16, arg, index,
+                                                        tag, (ULONG) result, TAG_DONE), AHIBase);
+}
+
+/* What can't be found is not touched */
+static void indexes(void)
+{
+  char  text[16] = "old";
+  ULONG freq = 1;
+
+  alloc(TAG_IGNORE, 0, TAG_IGNORE, 0);
+  CHECK(attr(AHIDB_FrequencyArg, 3, AHIDB_Frequency, &freq) && freq == 1);
+  CHECK(attr(AHIDB_FrequencyArg, ~0, AHIDB_Frequency, &freq) && freq == 1);
+  CHECK(attr(AHIDB_FrequencyArg, 2, AHIDB_Frequency, &freq) && freq == 44100);
+  CHECK(attr(AHIDB_OutputArg, 2, AHIDB_Output, text) && strcmp(text, "old") == 0);
+  CHECK(attr(AHIDB_OutputArg, 1, AHIDB_Output, text) && strcmp(text, "Speaker") == 0);
+  CHECK(attr(AHIDB_InputArg, 1, AHIDB_Input, text) && strcmp(text, "Speaker") == 0);
+  CHECK(attr(AHIDB_InputArg, 0, AHIDB_Input, text) && strcmp(text, "Default") == 0);
+}
+
+static void long_name(void)
+{
+  char name[300] = "";
+
+  driver_name = memset(name, 'x', sizeof(name) - 1);
+  CHECK(alloc(TAG_IGNORE, 0, TAG_IGNORE, 0) == NULL);
+  CHECK(live == 0);
+}
+
 const struct Test tests[] =
 {
   { "AHI_AllocAudio() fails and cleans up",   no_memory },
@@ -477,5 +539,7 @@ const struct Test tests[] =
   { "a sound is stopped while it waits",      stop_waiting },
   { "a sound starts before the frequency changes", freq_waits },
   { "the volume changes before a sound starts", sound_waits },
+  { "AHI_GetAudioAttrs() with any index",     indexes },
+  { "a driver with a long name",              long_name },
   { NULL }
 };
