@@ -24,6 +24,42 @@ Changes since last release
 
     * Corrected buffer advancement after silent LoFi segments.
 
+    * LoFi modes mix 8-bit samples with 13 bits of volume instead of 8.
+      With 32 channels a channel had only 9 volume steps, and sounds
+      below an eighth of full volume were silent.
+
+    * Fixes by Ján (AmiKit) from his AHI 7 work:
+      - Programs no longer hang in CMD_RESET or CMD_FLUSH, and players
+        that link writes no longer get stuck or skip a sound. AbortIO()
+        finds every request and stops only that one.
+      - A sound of length 0, or one played at a very low frequency, no
+        longer stops the mixer.
+      - Unknown sample types, and commands to a request opened with
+        AHI_NO_UNIT, return an error.
+      - In HiFi modes, a sound that loops back and forth turns without
+        a click. 32-bit samples are mixed without 64-bit products,
+        which the 68060 has to emulate.
+      - Less lost memory: about 1 KB each time a unit could not be
+        opened, and some with the audio mode requester, the echo
+        effect and a failed AHI_AllocAudio().
+      - AddAudioModes with one file keeps the other modes. Damaged
+        mode files and ahi.prefs files are checked before use.
+      - AHI_SetEffect() returns AHIE_OK for success.
+      - The master volume reaches the dry part of the sound and no
+        longer overflows with many loud channels.
+      - paula.audio is version 4.33 by Henryk Richter, with a
+        calibration for each side and a better 14-bit table. It works
+        before a screen is open, the calibrated 14-bit modes no longer
+        crackle, the DMA mode has no noise after a sound and plays the
+        sides of stereo sounds the right way round, and a set
+        AHIpaulaMixTaskPri no longer freezes the Amiga.
+      - filesave.audio writes a correct header when the disk is full.
+      - Copying a short AIFF file to AUDIO: no longer ends with an
+        error.
+      - The preferences editor opens a settings file from its icon,
+        keeps the settings of a unit whose audio mode is missing, and
+        shows the CPU limit and anti-click time of a loaded file.
+
     * New installer script, "Install AHI", for Installer 43.3 and 44.
       It picks the build for the processor, keeps saved settings and
       newer drivers, and refreshes the audio mode database.
