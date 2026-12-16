@@ -136,8 +136,8 @@ static int master_tests(void)
 {
   static const ULONG types[] = {AHIST_M16S, AHIST_S16S, AHIST_M32S,
                                 AHIST_S32S, AHIST_L7_1};
-  static const LONG volumes[] = {0,1,15,16,0x8000,0xffff,0x10000,0x1000f,
-                                 0x100ff,0x10100,0x20000,0x40000};
+  static const LONG volumes[] = {0,1,15,16,0x100,0x1000,0x8000,0xffff,0x10000,
+                                 0x1000f,0x100ff,0x10100,0x20000,0x40000};
   static const LONG values[] = {0,1,-1,4095,4096,-4095,-4096,
                                 0x7fffffff,(LONG)0x80000000UL};
   union { LONG l[272]; WORD w[544]; } actual, expected;
@@ -158,14 +158,19 @@ static int master_tests(void)
       for(i = 0; i < 544; ++i)
         actual.w[i] = i % 3 == 0 ? -32768 : (i % 3 == 1 ? 32767 : (WORD)(i*97));
     memcpy(&expected, &actual, sizeof actual);
-    for(i = 0; i < words; ++i)
+    /* 1.0 leaves the buffer alone. Otherwise each sample is limited to
+       what the volume lifts to full scale, then multiplied: 32-bit samples
+       and the volume with 8 fractional bits each. */
+    for(i = 0; volumes[v] != 0x10000 && i < words; ++i)
     {
-      LONG sample = t < 2 ? expected.w[i] * (volumes[v] >> 4)
-                         : (expected.l[i] >> 12) * (volumes[v] >> 8);
-      if(sample > 0x07ffffff) sample = 0x07ffffff;
-      if(sample < (LONG)0xf8000000UL) sample = (LONG)0xf8000000UL;
-      if(t < 2) expected.w[i] = sample >> 12;
-      else expected.l[i] = (ULONG)sample << 4;
+      LONG vol = t < 2 ? volumes[v] : volumes[v] >> 8;
+      LONG sample = t < 2 ? expected.w[i] : expected.l[i] >> 8;
+      LONG max = (LONG)0x7fffffff / (vol > 0 ? vol : 1);
+      LONG min = (LONG)0x80000000UL / (vol > 0 ? vol : 1);
+      if(sample > max) sample = max;
+      if(sample < min) sample = min;
+      if(t < 2) expected.w[i] = (sample * vol) >> 16;
+      else expected.l[i] = sample * vol;
     }
     DoMasterVolume(&actual, &ac);
     if(memcmp(&actual, &expected, sizeof actual))
@@ -426,8 +431,10 @@ static int sample_count_tests(void)
   for(backward = 0; backward < 2; ++backward)
   {
     volatile Fixed64 add = adds[a], length = lengths[l];
+    /* More than 2^31 - 1 output samples (13 hours) are cut short */
     LONG expected = length < 0 || add == 0 ? 0
-                  : (LONG)((ULONG)(length / add) + 1);
+                  : length / add < 0x7fffffff ? (LONG)(length / add) + 1
+                  : 0x7fffffff;
     LONG actual = CalcSamples(add, backward ? AHIST_BW : 0,
                                backward ? 0 : length, backward ? length : 0);
     if(actual != expected)

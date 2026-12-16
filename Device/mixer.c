@@ -1203,6 +1203,15 @@ NextSamples( struct AHIChannelData *cd )
   return NextSamplesCount( cd );
 }
 
+/* A sound of length 0 ends before it starts. */
+static __inline__ BOOL __attribute__((always_inline))
+EmptySound( const struct AHIChannelData *cd )
+{
+  return !( cd->cd_Type & AHIST_BW )
+         && (ULONG) ( cd->cd_LastOffset >> 32 ) + 1
+            == (ULONG) cd->cd_FirstOffsetI;
+}
+
 #if defined(__mc68000__)
 /* Whether Mix() writes the channel's segment into the buffer instead of
    clearing the buffer first: an audible table path whose source lies
@@ -1455,6 +1464,8 @@ Mix( struct Hook*             unused_Hook,
 
           if( cd->cd_Samples == 0 )
           {
+            BOOL empty;
+
             /* Nothing changed the channel since the last end of sound:
                the next sound repeats this one, and the copies below would
                write what the fields already hold. */
@@ -1470,6 +1481,15 @@ Mix( struct Hook*             unused_Hook,
                 if( !cd->cd_FreqDelayed && !cd->cd_SoundDelayed )
                   cd->cd_DelayedSamples = cd->cd_Samples;
                 cd->cd_EOS = TRUE;
+                /* An empty sound repeats forever: as below, the second
+                   one in a call ends the channel's part of the buffer. */
+                if( cd->cd_Samples == 0 && EmptySound( cd ) && empties++ )
+                {
+                  cd->cd_EOS = FALSE;
+                  FinishMixInitialization( &unwritten, buffer_end );
+                  CallSoundHook( audioctrl, &cd->cd_ChannelNo );
+                  goto next_channel;
+                }
 #if defined(__mc68000__)
                 /* Without a sound hook to call, the next round mixes here
                    through the same table call. Anything else returns to
@@ -1512,15 +1532,13 @@ Mix( struct Hook*             unused_Hook,
               continue;
             }
 
+            empty = EmptySound( cd );
+
             /* Linear interpol. stuff */
 
             if( audioctrl->ac.ahiac_Flags & AHIACF_HIFI )
             {
 	    ULONG lo = (ULONG) (cd->cd_LastOffset >> 32);
-
-	    // A sound of length 0 ends before it starts
-	    BOOL  empty = !(cd->cd_Type & AHIST_BW)
-	                  && lo + 1 == (ULONG) cd->cd_FirstOffsetI;
 
 	    if( !empty ) switch( cd->cd_Type & ~AHIST_BW ) {
 
@@ -1700,6 +1718,7 @@ Mix( struct Hook*             unused_Hook,
             if( empty && empties++ )
             {
               cd->cd_EOS = FALSE;
+              FinishMixInitialization( &unwritten, buffer_end );
               CallSoundHook( audioctrl, &cd->cd_ChannelNo );
               break;
             }
@@ -1710,6 +1729,7 @@ Mix( struct Hook*             unused_Hook,
         break; // .contchannel
 
       } // while(TRUE)
+next_channel:
       FinishMixInitialization( &unwritten, buffer_end );
 
       cd = cd->cd_Succ;
@@ -1813,16 +1833,6 @@ DoMasterVolume( void *buffer,
     min = (LONG) 0x80000000 / (vol > 0 ? vol : 1);
     max = (LONG) 0x7fffffff / (vol > 0 ? vol : 1);
 
-    if( vol == 256 )
-    {
-      while( cnt-- > 0 )
-      {
-        *dst = (ULONG) *dst & 0xfffff000UL;
-        ++dst;
-      }
-      return;
-    }
-
     while(cnt > 0)
     {
       cnt--;
@@ -1843,9 +1853,6 @@ DoMasterVolume( void *buffer,
 
     min = (LONG) 0x80000000 / (vol > 0 ? vol : 1);
     max = (LONG) 0x7fffffff / (vol > 0 ? vol : 1);
-
-    if( vol == 4096 )
-      return;
 
     while(cnt > 0)
     {
@@ -1935,6 +1942,7 @@ CalcSamples ( Fixed64 Add,
 
 {
   Fixed64 len;
+  ULONG   steps;
 
   if( Type & AHIST_BW )
   {
@@ -1947,16 +1955,21 @@ CalcSamples ( Fixed64 Add,
 
   if(len < 0 || Add == 0) return 0; // Error!
   if(Add == ((Fixed64)1 << 32))
-    return (LONG)((ULONG)(len >> 32) + 1);
+    steps = (ULONG) (len >> 32);
 
   /* Public frequency steps are multiples of 2^-16. Removing that common
      factor is exact even when len has low fractional bits. Short sounds
      then need only a 32/32 divide, also supported by the 68060. */
-  if( (Add & 0xffff) == 0 && (Add >> 48) == 0 && (len >> 48) == 0 )
-    return (LONG) ((ULONG) (len >> 16) / (ULONG) (Add >> 16) + 1);
+  else if( (Add & 0xffff) == 0 && (Add >> 48) == 0 && (len >> 48) == 0 )
+    steps = (ULONG) (len >> 16) / (ULONG) (Add >> 16);
+  else
+  {
+    len /= Add;
+    if( len < 0x7fffffff )
+      return (LONG) len + 1;
+    steps = 0x7fffffff;
+  }
 
-  len /= Add;
-
-  // shortcut: a sound of more than 2^31 output samples (13 hours) is cut short
-  return len < 0x7fffffff ? (LONG) len + 1 : 0x7fffffff;
+  // A sound of more than 2^31 - 1 output samples (13 hours) is cut short
+  return steps < 0x7fffffff ? (LONG) steps + 1 : 0x7fffffff;
 }

@@ -205,15 +205,26 @@ _AHI_SetVol ( UWORD                    channel,
       cd->cd_VolumeRight = cd->cd_DelayedVolumeRight;
 
       // cd_DelayedAddRoutine may be for a delayed sound of another type
-      SelectAddRoutine( cd->cd_VolumeLeft,
-                        cd->cd_VolumeRight,
-                        cd->cd_Type,
-                        audioctrl,
-                       &cd->cd_ScaleLeft,
-                       &cd->cd_ScaleRight,
-           (ADDFUNC**) &cd->cd_AddRoutine );
+      if( cd->cd_DelayedType == cd->cd_Type )
+      {
+        cd->cd_ScaleLeft   = cd->cd_DelayedScaleLeft;
+        cd->cd_ScaleRight  = cd->cd_DelayedScaleRight;
+        cd->cd_AddRoutine  = cd->cd_DelayedAddRoutine;
+      }
+      else
+        SelectAddRoutine( cd->cd_VolumeLeft,
+                          cd->cd_VolumeRight,
+                          cd->cd_Type,
+                          audioctrl,
+                         &cd->cd_ScaleLeft,
+                         &cd->cd_ScaleRight,
+             (ADDFUNC**) &cd->cd_AddRoutine );
 
       cd->cd_VolDelayed  = FALSE;
+
+      // A change still waiting for a zero crossing keeps the search going
+      if( !cd->cd_FreqDelayed && !cd->cd_SoundDelayed )
+        cd->cd_AntiClickCount = 0;
     }
     else
     {
@@ -374,6 +385,10 @@ _AHI_SetFreq ( UWORD                    channel,
                                     cd->cd_Offset );
 
       cd->cd_FreqDelayed = FALSE;
+
+      // A change still waiting for a zero crossing keeps the search going
+      if( !cd->cd_VolDelayed && !cd->cd_SoundDelayed )
+        cd->cd_AntiClickCount = 0;
     }
     else
     {
