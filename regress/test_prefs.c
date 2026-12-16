@@ -45,7 +45,8 @@ void Insert(struct List *l, struct Node *n, struct Node *pred)
 #undef main
 #include "support.c"
 
-struct FC_String ahiprefs_Strings[75];
+/* As many as ahiprefs_Cat.h declares */
+struct FC_String ahiprefs_Strings[sizeof ahiprefs_Strings / sizeof ahiprefs_Strings[0]];
 
 /*** Tests ********************************************************************/
 

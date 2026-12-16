@@ -65,7 +65,7 @@ mkdir "$tmp/m68k"
 for cpu in 68020 68060
 do
   echo "addroutines_68k.s for the $cpu:"
-  m68k-amigaos-as -m$cpu --register-prefix-optional --bitwise-or --defsym CPU=$cpu \
+  m68k-amigaos-as -m$cpu --register-prefix-optional --bitwise-or --defsym CPU=$cpu -I"$dev" \
       "$dev/addroutines_68k.s" -o "$tmp/add.o"
   m68k-amigaos-gcc -noixemul -m68020 -std=gnu89 -O1 -Wall \
       -I"$tmp/m68k" -I"$dev" -I"$here/../Include/C" \
