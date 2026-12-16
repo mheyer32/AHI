@@ -703,48 +703,52 @@ AddModeFile ( UBYTE *filename )
                 }
               }
 
-              extratags[0].ti_Data = (ULONG) name->sp_Data;
-
-              // Now verify that the driver can really be opened
-
-              strcpy( driver_name, IS_MORPHOS ? "MOSSYS:DEVS/AHI/" : "DEVS:AHI/" );
-              strncat( driver_name, name->sp_Data, 100 );
-              strcat( driver_name, ".audio" );
-
-              driver_base = OpenLibrary( driver_name, DriverVersion );
-              if( driver_base == NULL )
+              // A name that is not a string is not opened
+              if( rc )
               {
-                error = ERROR_INVALID_RESIDENT_LIBRARY;
+                extratags[0].ti_Data = (ULONG) name->sp_Data;
 
-                if (IS_MORPHOS == 0)
-                {
-                  rc = FALSE;
-                }
-                else
-                {
-                  // Make it MOSSYS:DEVS:AHI/...
-                  //                    ^
-                  driver_name[7 + 4] = ':';
+                // Now verify that the driver can really be opened
 
-				// Try "DEVS:AHI/...."
-				//
-                  driver_base = OpenLibrary( driver_name + 7, DriverVersion );
-                  if( driver_base == NULL )
+                strcpy( driver_name, IS_MORPHOS ? "MOSSYS:DEVS/AHI/" : "DEVS:AHI/" );
+                strncat( driver_name, name->sp_Data, 100 );
+                strcat( driver_name, ".audio" );
+
+                driver_base = OpenLibrary( driver_name, DriverVersion );
+                if( driver_base == NULL )
+                {
+                  error = ERROR_INVALID_RESIDENT_LIBRARY;
+
+                  if (IS_MORPHOS == 0)
                   {
                     rc = FALSE;
                   }
                   else
                   {
-                    // It is a DEVS:AHI driver!
-                    extratags[2].ti_Data = (ULONG) "DEVS:AHI";
+                    // Make it MOSSYS:DEVS:AHI/...
+                    //                    ^
+                    driver_name[7 + 4] = ':';
 
-                    CloseLibrary( driver_base );
+                    // Try "DEVS:AHI/...."
+                    //
+                    driver_base = OpenLibrary( driver_name + 7, DriverVersion );
+                    if( driver_base == NULL )
+                    {
+                      rc = FALSE;
+                    }
+                    else
+                    {
+                      // It is a DEVS:AHI driver!
+                      extratags[2].ti_Data = (ULONG) "DEVS:AHI";
+
+                      CloseLibrary( driver_base );
+                    }
                   }
                 }
-              }
-              else
-              {
-                CloseLibrary( driver_base );
+                else
+                {
+                  CloseLibrary( driver_base );
+                }
               }
             }
 
