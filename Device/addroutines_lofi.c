@@ -26,6 +26,56 @@
 ** Add-Routines ***************************************************************
 ******************************************************************************/
 
+#if defined( __mc68000__ ) && !defined( __mc68020__ ) && \
+    !defined( __mc68030__ ) && !defined( __mc68040__ ) && !defined( __mc68060__ )
+
+/* The 68000 and 68010 use these routines in place of addroutines_68k.s and
+   mix exactly as that assembly does, so that every m68k build produces the
+   same output:
+   - The phase has 16 fractional bits: the low word of Add is ignored and
+     the low word of Offset is kept.
+   - Byte sources multiply by the word of the scale with 13 fractional
+     bits and drop 5 bits of the product, rounding down.
+   - Stereo word sources mixed to mono scale each side before adding.
+   - A reverse position lies in (integer, integer + 1], so fraction 0 is its
+     upper end.  It is biased while mixing to let offseti remain its index. */
+
+#define LOFI_STEP( add )                 ( ( add ) & ~ (Fixed64) 0xffff )
+#define LOFI_BYTE( byte )                byte
+#define LOFI_BYTE_GAIN( scale, sample )  ( ( (WORD) ( scale >> 3 ) * (WORD) sample ) >> 5 )
+#define LOFI_BYTE_SUM( products )        ( products )
+#define LOFI_WORDS_MONO( left, right )   ( ( ( left ) >> 16 ) + ( ( right ) >> 16 ) )
+#define LOFI_REVERSE_START( offset )     LofiReverseStart( offset )
+#define LOFI_REVERSE_END( offset )       LofiReverseEnd( offset )
+
+static inline Fixed64
+LofiReverseStart( Fixed64 offset )
+{
+  return offset + ( ( (ULONG) offset >> 16 ) != 0
+                    ? - (Fixed64) 0x10000 : (Fixed64) 0xffff0000UL );
+}
+
+static inline Fixed64
+LofiReverseEnd( Fixed64 offset )
+{
+  return offset + ( ( (ULONG) offset >> 16 ) == 0xffff
+                    ? - (Fixed64) 0xffff0000UL : (Fixed64) 0x10000 );
+}
+
+#else
+
+/* The expansions below are the original portable expressions. */
+
+#define LOFI_STEP( add )                 add
+#define LOFI_BYTE( byte )                byte << 8
+#define LOFI_BYTE_GAIN( scale, sample )  scale * sample
+#define LOFI_BYTE_SUM( products )        ( products ) >> 16
+#define LOFI_WORDS_MONO( left, right )   ( left + right ) >> 16
+#define LOFI_REVERSE_START( offset )     offset
+#define LOFI_REVERSE_END( offset )       offset
+
+#endif
+
 /* Forward mixing code */
 
 #define offseti ( (long) ( offset >> 32 ) )
@@ -43,7 +93,7 @@ AddLofiByteMono( ADDARGS )
 
   for( i = 0; i < Samples; i++)
   {
-    sample = src[ offseti ] << 8;
+    sample = LOFI_BYTE( src[ offseti ] );
 
     if( StopAtZero &&
         ( ( lastpoint < 0 && sample >= 0 ) ||
@@ -54,9 +104,9 @@ AddLofiByteMono( ADDARGS )
 
     lastpoint = sample;
 
-    *dst++ += ( ScaleLeft * sample ) >> 16;
+    *dst++ += LOFI_BYTE_SUM( LOFI_BYTE_GAIN( ScaleLeft, sample ) );
 
-    offset += Add;
+    offset += LOFI_STEP( Add );
   }
 
   *Dst    = dst;
@@ -79,7 +129,7 @@ AddLofiByteStereo( ADDARGS )
   
   for( i = 0; i < Samples; i++)
   {
-    sample = src[ offseti ] << 8;
+    sample = LOFI_BYTE( src[ offseti ] );
 
     if( StopAtZero &&
         ( ( lastpoint < 0 && sample >= 0 ) ||
@@ -90,10 +140,10 @@ AddLofiByteStereo( ADDARGS )
 
     lastpoint = sample;
 
-    *dst++ += ( ScaleLeft * sample ) >> 16;
-    *dst++ += ( ScaleRight * sample ) >> 16;
+    *dst++ += LOFI_BYTE_SUM( LOFI_BYTE_GAIN( ScaleLeft, sample ) );
+    *dst++ += LOFI_BYTE_SUM( LOFI_BYTE_GAIN( ScaleRight, sample ) );
 
-    offset += Add;
+    offset += LOFI_STEP( Add );
   }
 
   *Dst    = dst;
@@ -116,8 +166,8 @@ AddLofiBytesMono( ADDARGS )
 
   for( i = 0; i < Samples; i++)
   {
-    sampleL = src[ offseti * 2 + 0 ] << 8;
-    sampleR = src[ offseti * 2 + 1 ] << 8;
+    sampleL = LOFI_BYTE( src[ offseti * 2 + 0 ] );
+    sampleR = LOFI_BYTE( src[ offseti * 2 + 1 ] );
 
     if( StopAtZero &&
         ( ( lastpointL < 0 && sampleL >= 0 ) ||
@@ -131,9 +181,9 @@ AddLofiBytesMono( ADDARGS )
     lastpointL = sampleL;
     lastpointR = sampleR;
 
-    *dst++ += ( ScaleLeft * sampleL + ScaleRight * sampleR ) >> 16;
+    *dst++ += LOFI_BYTE_SUM( LOFI_BYTE_GAIN( ScaleLeft, sampleL ) + LOFI_BYTE_GAIN( ScaleRight, sampleR ) );
 
-    offset += Add;
+    offset += LOFI_STEP( Add );
   }
 
   *Dst    = dst;
@@ -156,8 +206,8 @@ AddLofiBytesStereo( ADDARGS )
 
   for( i = 0; i < Samples; i++)
   {
-    sampleL = src[ offseti * 2 + 0 ] << 8;
-    sampleR = src[ offseti * 2 + 1 ] << 8;
+    sampleL = LOFI_BYTE( src[ offseti * 2 + 0 ] );
+    sampleR = LOFI_BYTE( src[ offseti * 2 + 1 ] );
 
     if( StopAtZero &&
         ( ( lastpointL < 0 && sampleL >= 0 ) ||
@@ -171,10 +221,10 @@ AddLofiBytesStereo( ADDARGS )
     lastpointL = sampleL;
     lastpointR = sampleR;
 
-    *dst++ += ( ScaleLeft * sampleL ) >> 16;
-    *dst++ += ( ScaleRight * sampleR ) >> 16;
+    *dst++ += LOFI_BYTE_SUM( LOFI_BYTE_GAIN( ScaleLeft, sampleL ) );
+    *dst++ += LOFI_BYTE_SUM( LOFI_BYTE_GAIN( ScaleRight, sampleR ) );
 
-    offset += Add;
+    offset += LOFI_STEP( Add );
   }
 
   *Dst    = dst;
@@ -210,7 +260,7 @@ AddLofiWordMono( ADDARGS )
 
     *dst++ += ( ScaleLeft * sample ) >> 16;
 
-    offset += Add;
+    offset += LOFI_STEP( Add );
   }
 
   *Dst    = dst;
@@ -247,7 +297,7 @@ AddLofiWordStereo( ADDARGS )
     *dst++ += ( ScaleLeft * sample ) >> 16;
     *dst++ += ( ScaleRight * sample ) >> 16;
 
-    offset += Add;
+    offset += LOFI_STEP( Add );
   }
 
   *Dst    = dst;
@@ -284,9 +334,9 @@ AddLofiWordsMono( ADDARGS )
     lastpointL = sampleL;
     lastpointR = sampleR;
 
-    *dst++ += ( ScaleLeft * sampleL + ScaleRight * sampleR ) >> 16;
+    *dst++ += LOFI_WORDS_MONO( ScaleLeft * sampleL, ScaleRight * sampleR );
 
-    offset += Add;
+    offset += LOFI_STEP( Add );
   }
 
   *Dst    = dst;
@@ -327,7 +377,7 @@ AddLofiWordsStereo( ADDARGS )
     *dst++ += ( ScaleLeft * sampleL ) >> 16;
     *dst++ += ( ScaleRight * sampleR ) >> 16;
 
-    offset += Add;
+    offset += LOFI_STEP( Add );
   }
 
   *Dst    = dst;
@@ -345,7 +395,7 @@ AddLofiByteMonoB( ADDARGS )
 {
   BYTE    *src    = Src;
   WORD    *dst    = *Dst;
-  Fixed64  offset = *Offset;
+  Fixed64  offset = LOFI_REVERSE_START( *Offset );
   int      i;
   LONG     lastpoint, sample;
 
@@ -353,7 +403,7 @@ AddLofiByteMonoB( ADDARGS )
 
   for( i = 0; i < Samples; i++)
   {
-    sample = src[ offseti ] << 8;
+    sample = LOFI_BYTE( src[ offseti ] );
 
     if( StopAtZero &&
         ( ( lastpoint < 0 && sample >= 0 ) ||
@@ -364,13 +414,13 @@ AddLofiByteMonoB( ADDARGS )
 
     lastpoint = sample;
 
-    *dst++ += ( ScaleLeft * sample ) >> 16;
+    *dst++ += LOFI_BYTE_SUM( LOFI_BYTE_GAIN( ScaleLeft, sample ) );
 
-    offset -= Add;
+    offset -= LOFI_STEP( Add );
   }
 
   *Dst    = dst;
-  *Offset = offset;
+  *Offset = LOFI_REVERSE_END( offset );
 
   return i;
 }
@@ -381,7 +431,7 @@ AddLofiByteStereoB( ADDARGS )
 {
   BYTE    *src    = Src;
   WORD    *dst    = *Dst;
-  Fixed64  offset = *Offset;
+  Fixed64  offset = LOFI_REVERSE_START( *Offset );
   int      i;
   LONG     lastpoint, sample;
 
@@ -389,7 +439,7 @@ AddLofiByteStereoB( ADDARGS )
   
   for( i = 0; i < Samples; i++)
   {
-    sample = src[ offseti ] << 8;
+    sample = LOFI_BYTE( src[ offseti ] );
 
     if( StopAtZero &&
         ( ( lastpoint < 0 && sample >= 0 ) ||
@@ -400,14 +450,14 @@ AddLofiByteStereoB( ADDARGS )
 
     lastpoint = sample;
 
-    *dst++ += ( ScaleLeft * sample ) >> 16;
-    *dst++ += ( ScaleRight * sample ) >> 16;
+    *dst++ += LOFI_BYTE_SUM( LOFI_BYTE_GAIN( ScaleLeft, sample ) );
+    *dst++ += LOFI_BYTE_SUM( LOFI_BYTE_GAIN( ScaleRight, sample ) );
 
-    offset -= Add;
+    offset -= LOFI_STEP( Add );
   }
 
   *Dst    = dst;
-  *Offset = offset;
+  *Offset = LOFI_REVERSE_END( offset );
 
   return i;
 }
@@ -418,7 +468,7 @@ AddLofiBytesMonoB( ADDARGS )
 {
   BYTE    *src    = Src;
   WORD    *dst    = *Dst;
-  Fixed64  offset = *Offset;
+  Fixed64  offset = LOFI_REVERSE_START( *Offset );
   int      i;
   LONG     lastpointL, lastpointR, sampleL, sampleR;
 
@@ -426,8 +476,8 @@ AddLofiBytesMonoB( ADDARGS )
 
   for( i = 0; i < Samples; i++)
   {
-    sampleL = src[ offseti * 2 + 0 ] << 8;
-    sampleR = src[ offseti * 2 + 1 ] << 8;
+    sampleL = LOFI_BYTE( src[ offseti * 2 + 0 ] );
+    sampleR = LOFI_BYTE( src[ offseti * 2 + 1 ] );
 
     if( StopAtZero &&
         ( ( lastpointL < 0 && sampleL >= 0 ) ||
@@ -441,13 +491,13 @@ AddLofiBytesMonoB( ADDARGS )
     lastpointL = sampleL;
     lastpointR = sampleR;
 
-    *dst++ += ( ScaleLeft * sampleL + ScaleRight * sampleR ) >> 16;
+    *dst++ += LOFI_BYTE_SUM( LOFI_BYTE_GAIN( ScaleLeft, sampleL ) + LOFI_BYTE_GAIN( ScaleRight, sampleR ) );
 
-    offset -= Add;
+    offset -= LOFI_STEP( Add );
   }
 
   *Dst    = dst;
-  *Offset = offset;
+  *Offset = LOFI_REVERSE_END( offset );
 
   return i;
 }
@@ -458,7 +508,7 @@ AddLofiBytesStereoB( ADDARGS )
 {
   BYTE    *src    = Src;
   WORD    *dst    = *Dst;
-  Fixed64  offset = *Offset;
+  Fixed64  offset = LOFI_REVERSE_START( *Offset );
   int      i;
   LONG     lastpointL, lastpointR, sampleL, sampleR;
 
@@ -466,8 +516,8 @@ AddLofiBytesStereoB( ADDARGS )
 
   for( i = 0; i < Samples; i++)
   {
-    sampleL = src[ offseti * 2 + 0 ] << 8;
-    sampleR = src[ offseti * 2 + 1 ] << 8;
+    sampleL = LOFI_BYTE( src[ offseti * 2 + 0 ] );
+    sampleR = LOFI_BYTE( src[ offseti * 2 + 1 ] );
 
     if( StopAtZero &&
         ( ( lastpointL < 0 && sampleL >= 0 ) ||
@@ -481,14 +531,14 @@ AddLofiBytesStereoB( ADDARGS )
     lastpointL = sampleL;
     lastpointR = sampleR;
 
-    *dst++ += ( ScaleLeft * sampleL ) >> 16;
-    *dst++ += ( ScaleRight * sampleR ) >> 16;
+    *dst++ += LOFI_BYTE_SUM( LOFI_BYTE_GAIN( ScaleLeft, sampleL ) );
+    *dst++ += LOFI_BYTE_SUM( LOFI_BYTE_GAIN( ScaleRight, sampleR ) );
 
-    offset -= Add;
+    offset -= LOFI_STEP( Add );
   }
 
   *Dst    = dst;
-  *Offset = offset;
+  *Offset = LOFI_REVERSE_END( offset );
 
   return i;
 }
@@ -499,7 +549,7 @@ AddLofiWordMonoB( ADDARGS )
 {
   WORD    *src    = Src;
   WORD    *dst    = *Dst;
-  Fixed64  offset = *Offset;
+  Fixed64  offset = LOFI_REVERSE_START( *Offset );
   int      i;
   LONG     lastpoint, sample;
 
@@ -520,11 +570,11 @@ AddLofiWordMonoB( ADDARGS )
 
     *dst++ += ( ScaleLeft * sample ) >> 16;
 
-    offset -= Add;
+    offset -= LOFI_STEP( Add );
   }
 
   *Dst    = dst;
-  *Offset = offset;
+  *Offset = LOFI_REVERSE_END( offset );
 
   return i;
 }
@@ -535,7 +585,7 @@ AddLofiWordStereoB( ADDARGS )
 {
   WORD    *src    = Src;
   WORD    *dst    = *Dst;
-  Fixed64  offset = *Offset;
+  Fixed64  offset = LOFI_REVERSE_START( *Offset );
   int      i;
   LONG     lastpoint, sample;
 
@@ -557,11 +607,11 @@ AddLofiWordStereoB( ADDARGS )
     *dst++ += ( ScaleLeft * sample ) >> 16;
     *dst++ += ( ScaleRight * sample ) >> 16;
 
-    offset -= Add;
+    offset -= LOFI_STEP( Add );
   }
 
   *Dst    = dst;
-  *Offset = offset;
+  *Offset = LOFI_REVERSE_END( offset );
 
   return i;
 }
@@ -572,7 +622,7 @@ AddLofiWordsMonoB( ADDARGS )
 {
   WORD    *src    = Src;
   WORD    *dst    = *Dst;
-  Fixed64  offset = *Offset;
+  Fixed64  offset = LOFI_REVERSE_START( *Offset );
   int      i;
   LONG     lastpointL, lastpointR, sampleL, sampleR;
 
@@ -595,13 +645,13 @@ AddLofiWordsMonoB( ADDARGS )
     lastpointL = sampleL;
     lastpointR = sampleR;
 
-    *dst++ += ( ScaleLeft * sampleL + ScaleRight * sampleR ) >> 16;
+    *dst++ += LOFI_WORDS_MONO( ScaleLeft * sampleL, ScaleRight * sampleR );
 
-    offset -= Add;
+    offset -= LOFI_STEP( Add );
   }
 
   *Dst    = dst;
-  *Offset = offset;
+  *Offset = LOFI_REVERSE_END( offset );
 
   return i;
 }
@@ -612,7 +662,7 @@ AddLofiWordsStereoB( ADDARGS )
 {
   WORD    *src    = Src;
   WORD    *dst    = *Dst;
-  Fixed64  offset = *Offset;
+  Fixed64  offset = LOFI_REVERSE_START( *Offset );
   int      i;
   LONG     lastpointL, lastpointR, sampleL, sampleR;
 
@@ -638,11 +688,11 @@ AddLofiWordsStereoB( ADDARGS )
     *dst++ += ( ScaleLeft * sampleL ) >> 16;
     *dst++ += ( ScaleRight * sampleR ) >> 16;
 
-    offset -= Add;
+    offset -= LOFI_STEP( Add );
   }
 
   *Dst    = dst;
-  *Offset = offset;
+  *Offset = LOFI_REVERSE_END( offset );
 
   return i;
 }

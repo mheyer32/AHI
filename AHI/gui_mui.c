@@ -132,6 +132,9 @@ enum actionIDs {
 #define EndMenu         { NM_END, NULL, NULL, 0, 0, NULL }
 #define ItCk(t,s,i,f)   { NM_ITEM, t, s, f, 0, (APTR)i }
 
+/* MUI 3.8 is muimaster.library V19; MUIMASTER_VMIN in newer SDKs is 20 */
+#define MUI_VERSION 19
+
 struct Library       *MUIMasterBase  = NULL;
 
 #ifdef __AMIGAOS4__
@@ -287,8 +290,8 @@ static void GUINewSettings(void)
   set(MUIEcho, MUIA_Cycle_Active, (globalprefs.ahigp_DisableEcho ? 2 : 0)|(globalprefs.ahigp_FastEcho    ? 1 : 0));
   set(MUISurround, MUIA_Cycle_Active, globalprefs.ahigp_DisableSurround);
   set(MUIClipvol, MUIA_Cycle_Active, globalprefs.ahigp_ClipMasterVolume);
-  set(MUICpu, MUIA_Cycle_Active, (globalprefs.ahigp_MaxCPU * 100 + 32768) >> 16);
-  set(MUIACTime, MUIA_Cycle_Active, (globalprefs.ahigp_AntiClickTime * 1000 + 32768) >> 16);
+  set(MUICpu, MUIA_Numeric_Value, (globalprefs.ahigp_MaxCPU * 100 + 32768) >> 16);
+  set(MUIACTime, MUIA_Numeric_Value, (globalprefs.ahigp_AntiClickTime * 1000 + 32768) >> 16);
   set(MUIScalemode, MUIA_Cycle_Active, globalprefs.ahigp_ScaleMode);
   
   GUINewUnit();
@@ -543,11 +546,10 @@ BOOL BuildGUI(char *screenname)
 
   UpdateStrings();
 
-  MUIMasterBase = (void *)OpenLibrary("muimaster.library", MUIMASTER_VMIN);
+  MUIMasterBase = (void *)OpenLibrary("muimaster.library", MUI_VERSION);
   if(MUIMasterBase == NULL)
   {
-    Printf((char *) msgTextNoOpen, (ULONG) "muimaster.library", MUIMASTER_VMIN);
-    Printf("\n");
+    ErrorMessage(msgTextNeedMUI, msgTextNoOpen, "muimaster.library", MUI_VERSION);
     return FALSE;
   }
 
@@ -555,8 +557,7 @@ BOOL BuildGUI(char *screenname)
   IMUIMaster = (struct MUIMasterIFace *) GetInterface(MUIMasterBase, "main", 1, NULL);
   if(IMUIMaster == NULL)
   {
-    Printf((char *) msgTextNoOpen, (ULONG) "MUIMaster main interface", 1);
-    Printf("\n");
+    ErrorMessage(NULL, msgTextNoOpen, "MUIMaster main interface", 1);
     CloseLibrary((struct Library*) MUIMasterBase);
     return FALSE;
   }
@@ -691,8 +692,8 @@ BOOL BuildGUI(char *screenname)
   MUIApp = ApplicationObject,
     MUIA_Application_Title, (char *) msgTextProgramName,
     MUIA_Application_Version, Version,
-    MUIA_Application_Copyright, "©1996-2005 Martin Blom",
-    MUIA_Application_Author, "Stéphane Barbaray/Martin Blom",
+    MUIA_Application_Copyright, "\2511996-2005 Martin Blom",
+    MUIA_Application_Author, "St\351phane Barbaray/Martin Blom",
     MUIA_Application_Base, "AHI",
     MUIA_Application_HelpFile, HELPFILE,
     MUIA_Application_Menustrip, MUIMenu = MUI_MakeObject(MUIO_MenustripNM,Menus,0),
@@ -766,6 +767,7 @@ BOOL BuildGUI(char *screenname)
     GUINewUnit();
     return TRUE;
   }
+  ErrorMessage(NULL, msgTextNoWindow);
   return FALSE;
 }
 
@@ -814,19 +816,19 @@ void EventLoop(void)
             TAG_DONE );
         if( request != NULL )
         {
-          DoMethod(MUIApp, MUIA_Application_Sleep, TRUE);
+          set(MUIApp, MUIA_Application_Sleep, TRUE);
           if (MUI_AslRequest(request, NULL))
           {
             char *file;
 
-            DoMethod(MUIApp, MUIA_Application_Sleep, FALSE);
+            set(MUIApp, MUIA_Application_Sleep, FALSE);
             
             file = AllocVec(strlen(request->fr_Drawer)+128,0);
             
             if( file != NULL )
             {
               CopyMem(request->fr_Drawer, file, strlen(request->fr_Drawer)+1);
-              AddPart(file, request->fr_File, 128);
+              AddPart(file, request->fr_File, strlen(request->fr_Drawer)+128);
               NewSettings(file);
               GUINewSettings();
               FreeVec(file);
@@ -834,7 +836,7 @@ void EventLoop(void)
           }
           else
           {
-            DoMethod(MUIApp, MUIA_Application_Sleep, FALSE);
+            set(MUIApp, MUIA_Application_Sleep, FALSE);
           }
           MUI_FreeAslRequest(request);
         }
@@ -855,20 +857,20 @@ void EventLoop(void)
             
         if(request != NULL )
         {
-          DoMethod(MUIApp, MUIA_Application_Sleep, TRUE);
+          set(MUIApp, MUIA_Application_Sleep, TRUE);
           FillUnit();
           if (MUI_AslRequest(request, NULL))
           {
             char *file;
 
-            DoMethod(MUIApp, MUIA_Application_Sleep, FALSE);
+            set(MUIApp, MUIA_Application_Sleep, FALSE);
             
             file = AllocVec(strlen(request->fr_Drawer)+128,0);
             
             if( file != NULL )
             {
               CopyMem(request->fr_Drawer, file, strlen(request->fr_Drawer)+1);
-              AddPart(file, request->fr_File, 128);
+              AddPart(file, request->fr_File, strlen(request->fr_Drawer)+128);
               SaveSettings(file, UnitList);
               if(SaveIcons)
               {
@@ -879,7 +881,7 @@ void EventLoop(void)
           }
           else
           {
-            DoMethod(MUIApp, MUIA_Application_Sleep, FALSE);
+            set(MUIApp, MUIA_Application_Sleep, FALSE);
           }
           MUI_FreeAslRequest(request);
         }
@@ -890,7 +892,7 @@ void EventLoop(void)
       {
         char* args[] = { "\033c", 
                          (char*)msgTextProgramName,
-                         "1996-2005 Stéphane Barbaray/Martin Blom"
+                         "1996-2005 St\351phane Barbaray/Martin Blom"
                        };
 
         MUI_RequestA(MUIApp, MUIWindow, 0, (char *) msgTextProgramName,

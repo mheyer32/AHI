@@ -50,6 +50,10 @@ void PostTimerPreserveAllRegs( void );
 
 #endif /* defined( __AROS__ ) && !defined( __mc68000__ ) */
 
+#if defined(__GNUC__) && defined(__mc68000__) && !defined(__AROS__)
+extern const UWORD NoTimer[2];
+#endif
+
 #ifdef __AMIGAOS4__
 ULONG HookEntry( struct Hook* h, void* o, void* m );
 #endif

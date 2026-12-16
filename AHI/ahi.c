@@ -57,6 +57,7 @@ struct state state = { 0, 0, 0, 0, 0, 0, 0, 0, 0,
 struct args  args =  {NULL, FALSE, FALSE, FALSE, NULL };
 
 BOOL SaveIcons;
+BOOL FromWorkbench;
 
 static char freqBuffer[16];
 static char chanBuffer[16];
@@ -79,6 +80,9 @@ int main(int argc, char **argv) {
   struct RDArgs *rdargs = NULL;
   int i;
   char pubscreen[32];
+  char from[256];
+
+  FromWorkbench = (argc == 0);
 
   if(argc) {
     rdargs=ReadArgs( TEMPLATE , (LONG *) &args, NULL);
@@ -141,8 +145,11 @@ int main(int argc, char **argv) {
         FreeDiskObject(dobj);
       }
 
-      if((i>0)&&(*wbarg->wa_Name)) {
-        args.from = wbarg->wa_Name;
+      // The file is opened later, when its drawer isn't the current one
+      if((i>0)&&(*wbarg->wa_Name)&&
+         NameFromLock(wbarg->wa_Lock, from, sizeof(from))&&
+         AddPart(from, wbarg->wa_Name, sizeof(from))) {
+        args.from = from;
       }
 
       if(olddir != (BPTR) -1) {
@@ -394,26 +401,26 @@ void NewMode(int selectedmode) {
 
   // Make sure everything is within bounds!
 
-  state.FreqSelected = max(state.FreqSelected, 0);  
-  state.FreqSelected = min(state.FreqSelected, state.Frequencies);
+  state.FreqSelected = min(state.FreqSelected, state.Frequencies - 1);
+  state.FreqSelected = max(state.FreqSelected, 0);
 
   state.ChannelsSelected = max(state.ChannelsSelected, 1);
   state.ChannelsSelected = min(state.ChannelsSelected, state.Channels);
   
+  state.OutVolSelected = min(state.OutVolSelected, state.OutVols - 1);
   state.OutVolSelected = max(state.OutVolSelected, 0);
-  state.OutVolSelected = min(state.OutVolSelected, state.OutVols);
-  
+
+  state.MonVolSelected = min(state.MonVolSelected, state.MonVols - 1);
   state.MonVolSelected = max(state.MonVolSelected, 0);
-  state.MonVolSelected = min(state.MonVolSelected, state.MonVols);
-  
+
+  state.GainSelected = min(state.GainSelected, state.Gains - 1);
   state.GainSelected = max(state.GainSelected, 0);
-  state.GainSelected = min(state.GainSelected, state.Gains);
 
+  state.InputSelected = min(state.InputSelected, state.Inputs - 1);
   state.InputSelected = max(state.InputSelected, 0);
-  state.InputSelected = min(state.InputSelected, state.Inputs);
 
+  state.OutputSelected = min(state.OutputSelected, state.Outputs - 1);
   state.OutputSelected = max(state.OutputSelected, 0);
-  state.OutputSelected = min(state.OutputSelected, state.Outputs);
 
   // Remove any \r's or \n's from version string
 
@@ -442,6 +449,11 @@ void FillUnit() {
   ULONG id;
   double db;
 
+  if( state.ModeSelected == ~0 )
+  {
+    return;  // The mode is missing, and the state has no settings to store
+  }
+
   unit = (struct UnitNode *) GetNode(state.UnitSelected, UnitList);
 
   if(unit->prefs.ahiup_Unit != AHI_NO_UNIT) {
@@ -451,10 +463,7 @@ void FillUnit() {
     unit->prefs.ahiup_Channels    = 0;
   }
 
-  if( state.ModeSelected != ~0 )
-  {
-    mode = (struct ModeNode *) GetNode(state.ModeSelected, ModeList);
-  }
+  mode = (struct ModeNode *) GetNode(state.ModeSelected, ModeList);
 
   if( mode != NULL )
   {

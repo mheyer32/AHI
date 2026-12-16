@@ -38,6 +38,7 @@ struct IntuitionBase *IntuitionBase = NULL;
 struct Library       *AHIBase       = NULL;
 struct MsgPort       *AHImp         = NULL;
 struct AHIRequest    *AHIio         = NULL;
+struct RDArgs        *rdargs        = NULL;
 BYTE                  AHIDevice     = -1;
 
 #ifdef __AMIGAOS4__
@@ -81,6 +82,8 @@ cleanup( void )
 
   CloseLibrary( (struct Library*) IntuitionBase );
   CloseLibrary( (struct Library*) GfxBase );
+
+  FreeArgs( rdargs );
 }
 
 
@@ -100,10 +103,14 @@ OpenAHI( void )
       {
         AHIio->ahir_Version = AHIVERSION;
 
+        /* If the database is empty, files are added to the modes in
+           DEVS:AudioModes; alone they would keep AHI from loading those. */
+
         AHIDevice = OpenDevice( AHINAME, 
                                 AHI_NO_UNIT,
                                 (struct IORequest *) AHIio,
-                                AHIDF_NOMODESCAN );
+                                args.files != NULL && !args.refresh
+                                ? 0 : AHIDF_NOMODESCAN );
       }
     }
 
@@ -128,8 +135,7 @@ const long __nocommandline=1;
 int
 main( void )
 {
-  struct RDArgs *rdargs;
-  int            rc = RETURN_OK;
+  int rc = RETURN_OK;
 
   GfxBase       = (struct GfxBase *) OpenLibrary( GRAPHICSNAME, 37 );
   IntuitionBase = (struct IntuitionBase *) OpenLibrary( "intuition.library", 37 );
@@ -216,9 +222,13 @@ main( void )
 
       while( args.files[i] )
       {
-        if( !AHI_LoadModeFile( args.files[i] ) && !args.quiet )
+        if( !AHI_LoadModeFile( args.files[i] ) )
         {
-          PrintFault( IoErr(), args.files[i] );
+          if( !args.quiet )
+          {
+            PrintFault( IoErr(), args.files[i] );
+          }
+
           rc = RETURN_ERROR;
         }
         i++;
@@ -340,8 +350,11 @@ main( void )
         CloseScreen( screen );
       }
     }
-
-    FreeArgs( rdargs );
+  }
+  else
+  {
+    PrintFault( IoErr(), "AddAudioModes" );
+    rc = RETURN_FAIL;
   }
 
   cleanup();

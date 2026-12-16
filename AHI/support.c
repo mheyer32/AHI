@@ -32,12 +32,14 @@
 #include <proto/gadtools.h>
 #include <proto/icon.h>
 #include <proto/iffparse.h>
+#include <proto/intuition.h>
 #include <proto/utility.h>
 
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdarg.h>
 #include <stddef.h>
 
 #include "ahi.h"
@@ -199,6 +201,66 @@ EndianSwap( size_t size, void* data) {
     }							\
   } while( 0 )
 
+/******************************************************************************
+**** Report an error ***********************************************************
+******************************************************************************/
+
+/* A program started from Workbench writes to a console window that libnix
+   opens on the first output and that has no close gadget, so errors go to
+   a requester there. */
+
+static void ShowError(CONST_STRPTR hint, CONST_STRPTR fmt, APTR args) {
+  STRPTR body   = (STRPTR) fmt;
+  STRPTR buffer = NULL;
+
+  if(hint != NULL) {
+    buffer = AllocVec(strlen((const char *) fmt) + 2 +
+                      strlen((const char *) hint) + 1, MEMF_ANY);
+    if(buffer != NULL) {
+      strcpy((char *) buffer, (const char *) fmt);
+      strcat((char *) buffer, "\n\n");
+      strcat((char *) buffer, (const char *) hint);
+      body = buffer;
+    }
+  }
+
+  if(FromWorkbench) {
+    struct EasyStruct req;
+
+    memset(&req, 0, sizeof(req));
+    req.es_StructSize   = sizeof(req);
+    req.es_Title        = (STRPTR) msgTextProgramName;
+    req.es_TextFormat   = body;
+    req.es_GadgetFormat = (STRPTR) msgButtonOK;
+
+    EasyRequestArgs(NULL, &req, NULL, args);
+  }
+  else {
+    VPrintf(body, args);
+    PutStr("\n");
+  }
+
+  FreeVec(buffer);
+}
+
+#ifdef __AMIGAOS4__
+void VARARGS68K ErrorMessage(CONST_STRPTR hint, CONST_STRPTR fmt, ...) {
+  va_list args;
+  va_startlinear(args, fmt);
+  ShowError(hint, fmt, va_getlinearva(args, APTR));
+  va_end(args);
+}
+#else
+/* m68k passes the variable arguments on the stack, as the array that
+   EasyRequestArgs() and VPrintf() take */
+void ErrorMessage(CONST_STRPTR hint, CONST_STRPTR fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  ShowError(hint, fmt, (APTR) args);
+  va_end(args);
+}
+#endif
+
 
 /******************************************************************************
 **** Call to open ahi.device etc. *********************************************
@@ -213,8 +275,7 @@ BOOL Initialize(void) {
   GadToolsBase = OpenLibrary("gadtools.library", 37);
 
   if( GadToolsBase == NULL) {
-    Printf((char *) msgTextNoOpen, (ULONG) "gadtools.library", 37);
-    Printf("\n");
+    ErrorMessage(NULL, msgTextNoOpen, "gadtools.library", 37);
     return FALSE;
   }
   
@@ -242,8 +303,7 @@ BOOL Initialize(void) {
     }
   }
 
-  Printf((char *) msgTextNoOpen, (ULONG) "ahi.device", 4);
-  Printf("\n");
+  ErrorMessage(NULL, msgTextNoOpen, AHINAME, 4);
   return FALSE;
 }
 

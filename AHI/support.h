@@ -44,4 +44,12 @@ struct Node * GetNode(int , struct List * );
 
 BOOL PlaySound(struct AHIUnitPrefs *);
 
+/* Report an error with the catalog format fmt and its arguments, followed
+   by hint (or NULL). A requester when started from Workbench, else text. */
+#ifdef __AMIGAOS4__
+void VARARGS68K ErrorMessage(CONST_STRPTR hint, CONST_STRPTR fmt, ...);
+#else
+void ErrorMessage(CONST_STRPTR hint, CONST_STRPTR fmt, ...);
+#endif
+
 #endif /* _SUPPORT_H_ */

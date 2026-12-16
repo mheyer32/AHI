@@ -120,7 +120,7 @@ Slave( struct ExecBase* SysBase )
 
 	    while( running )
 	    {
-	      int skip_mix;
+	      BOOL skip_mix;            // only the lower half of d0 is valid
 	      APTR tmp_buff;
 	      struct AHIRequest* tmp_io;
 	      
@@ -146,6 +146,7 @@ Slave( struct ExecBase* SysBase )
 		{
 		  KPrintF( DRIVER ": AHI device error %ld\n", err );
 //		  running = FALSE;
+		  ahi_io_used[ 0 ] = FALSE;     // It may be waited for only once
 		  break;
 		}
 	      }

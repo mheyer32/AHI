@@ -31,6 +31,7 @@
 #undef  __NOGLOBALIFACE__
 #include <proto/ahi_sub.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "ahi_def.h"
 #include "debug.h"
@@ -155,6 +156,12 @@ _AHI_SetVol ( UWORD                    channel,
 
   AHIsub_Disable(&audioctrl->ac);
 
+  /* Mix() repeats a looping sound without copying its fields while
+     cd_Changes stays the same. A change that takes effect at once leaves
+     the next fields equal to the current ones and does not count. */
+  if( !( flags & AHISF_IMM ) || cd->cd_DelayedType != cd->cd_NextType )
+    ++cd->cd_Changes;
+
   cd->cd_NextVolumeLeft  = ((volume >> 1) * ((0x10000 - abs(pan)) >> 1)) >> (16 - 2);
   cd->cd_NextVolumeRight = ((volume >> 1) * (pan >> 1)) >> (16 - 2);
 
@@ -171,13 +178,21 @@ _AHI_SetVol ( UWORD                    channel,
     cd->cd_DelayedVolumeLeft  = cd->cd_NextVolumeLeft;
     cd->cd_DelayedVolumeRight = cd->cd_NextVolumeRight;
 
-    SelectAddRoutine( cd->cd_DelayedVolumeLeft,
-                      cd->cd_DelayedVolumeRight, 
-                      cd->cd_DelayedType, 
-                      audioctrl,
-                     &cd->cd_DelayedScaleLeft,
-                     &cd->cd_DelayedScaleRight, 
-         (ADDFUNC**) &cd->cd_DelayedAddRoutine );
+    /* The selection depends only on the volumes and the type. */
+    if( cd->cd_DelayedType == cd->cd_NextType )
+    {
+      cd->cd_DelayedScaleLeft  = cd->cd_NextScaleLeft;
+      cd->cd_DelayedScaleRight = cd->cd_NextScaleRight;
+      cd->cd_DelayedAddRoutine = cd->cd_NextAddRoutine;
+    }
+    else
+      SelectAddRoutine( cd->cd_DelayedVolumeLeft,
+                        cd->cd_DelayedVolumeRight,
+                        cd->cd_DelayedType,
+                        audioctrl,
+                       &cd->cd_DelayedScaleLeft,
+                       &cd->cd_DelayedScaleRight,
+           (ADDFUNC**) &cd->cd_DelayedAddRoutine );
 
     /* Enable anti-click routine */
     cd->cd_AntiClickCount = audioctrl->ac.ahiac_AntiClickSamples;
@@ -188,15 +203,33 @@ _AHI_SetVol ( UWORD                    channel,
     {
       cd->cd_VolumeLeft  = cd->cd_DelayedVolumeLeft;
       cd->cd_VolumeRight = cd->cd_DelayedVolumeRight;
-      cd->cd_ScaleLeft   = cd->cd_DelayedScaleLeft;
-      cd->cd_ScaleRight  = cd->cd_DelayedScaleRight;
-      cd->cd_AddRoutine  = cd->cd_DelayedAddRoutine;
 
-      cd->cd_AntiClickCount = 0;
+      // cd_DelayedAddRoutine may be for a delayed sound of another type
+      if( cd->cd_DelayedType == cd->cd_Type )
+      {
+        cd->cd_ScaleLeft   = cd->cd_DelayedScaleLeft;
+        cd->cd_ScaleRight  = cd->cd_DelayedScaleRight;
+        cd->cd_AddRoutine  = cd->cd_DelayedAddRoutine;
+      }
+      else
+        SelectAddRoutine( cd->cd_VolumeLeft,
+                          cd->cd_VolumeRight,
+                          cd->cd_Type,
+                          audioctrl,
+                         &cd->cd_ScaleLeft,
+                         &cd->cd_ScaleRight,
+             (ADDFUNC**) &cd->cd_AddRoutine );
+
+      cd->cd_VolDelayed  = FALSE;
+
+      // A change still waiting for a zero crossing keeps the search going
+      if( !cd->cd_FreqDelayed && !cd->cd_SoundDelayed )
+        cd->cd_AntiClickCount = 0;
     }
     else
     {
       cd->cd_VolDelayed = TRUE;
+      ++cd->cd_Changes;
     }
   }
 
@@ -308,10 +341,16 @@ _AHI_SetFreq ( UWORD                    channel,
       }
 
       add = ((freq << 16) / audioctrl->ac.ahiac_MixFreq) << shift;
+
+      if(add == 0) add = 1;     // 0 would never reach the end of the sound
     }
   }
   
   AHIsub_Disable(&audioctrl->ac);
+
+  /* As in AHI_SetVol(), only a change that waits counts. */
+  if( !( flags & AHISF_IMM ) )
+    ++cd->cd_Changes;
 
   cd->cd_NextAdd = (Fixed64) add << 16;
 
@@ -345,11 +384,16 @@ _AHI_SetFreq ( UWORD                    channel,
                                     cd->cd_LastOffset,
                                     cd->cd_Offset );
 
-      cd->cd_AntiClickCount = 0;
+      cd->cd_FreqDelayed = FALSE;
+
+      // A change still waiting for a zero crossing keeps the search going
+      if( !cd->cd_VolDelayed && !cd->cd_SoundDelayed )
+        cd->cd_AntiClickCount = 0;
     }
     else
     {
       cd->cd_FreqDelayed = TRUE;
+      ++cd->cd_Changes;
     }
   }
 
@@ -453,6 +497,8 @@ _AHI_SetSound ( UWORD                    channel,
 
   AHIsub_Disable(&audioctrl->ac);
 
+  ++cd->cd_Changes;
+
   if(sound == AHI_NOSOUND)
   {
     cd->cd_NextSoundOK    = FALSE;
@@ -477,8 +523,7 @@ _AHI_SetSound ( UWORD                    channel,
     {
       cd->cd_NextType         |= AHIST_BW;
       cd->cd_NextLastOffset    = (Fixed64) ( offset + length + 1 ) << 32;
-//      cd->cd_NextOffset       |= 0xffffffffLL;
-      *(ULONG*) ((char*) (&cd->cd_NextOffset)+4) = 0xffffffffUL;
+      cd->cd_NextOffset       |= 0xffffffffLL;
     }
     else
     {
@@ -511,13 +556,22 @@ _AHI_SetSound ( UWORD                    channel,
       cd->cd_DelayedType          = cd->cd_NextType;
       cd->cd_DelayedSoundOK       = cd->cd_NextSoundOK;
 
-      SelectAddRoutine( cd->cd_DelayedVolumeLeft,
-                        cd->cd_DelayedVolumeRight,
-                        cd->cd_DelayedType,
-                        audioctrl,
-                       &cd->cd_DelayedScaleLeft,
-                       &cd->cd_DelayedScaleRight,
-           (ADDFUNC**) &cd->cd_DelayedAddRoutine );
+      /* The selection depends only on the volumes and the type. */
+      if( cd->cd_DelayedVolumeLeft == cd->cd_NextVolumeLeft
+          && cd->cd_DelayedVolumeRight == cd->cd_NextVolumeRight )
+      {
+        cd->cd_DelayedScaleLeft  = cd->cd_NextScaleLeft;
+        cd->cd_DelayedScaleRight = cd->cd_NextScaleRight;
+        cd->cd_DelayedAddRoutine = cd->cd_NextAddRoutine;
+      }
+      else
+        SelectAddRoutine( cd->cd_DelayedVolumeLeft,
+                          cd->cd_DelayedVolumeRight,
+                          cd->cd_DelayedType,
+                          audioctrl,
+                         &cd->cd_DelayedScaleLeft,
+                         &cd->cd_DelayedScaleRight,
+             (ADDFUNC**) &cd->cd_DelayedAddRoutine );
 
       cd->cd_DelayedSamples = CalcSamples( cd->cd_DelayedAdd,
                                            cd->cd_DelayedType,
@@ -531,8 +585,7 @@ _AHI_SetSound ( UWORD                    channel,
           ( cd->cd_AntiClickCount == 0 ) ||
            !cd->cd_FreqOK || !cd->cd_SoundOK )
       {
-        cd->cd_StartPointL   = 0;
-        cd->cd_StartPointR   = 0;
+        memset( &cd->cd_StartPointL, 0, ( CD_LFE + 2 ) * sizeof (LONG) );
 
         cd->cd_Offset        = cd->cd_DelayedOffset;
         cd->cd_FirstOffsetI  = cd->cd_DelayedFirstOffsetI;
@@ -544,6 +597,14 @@ _AHI_SetSound ( UWORD                    channel,
         cd->cd_ScaleRight    = cd->cd_DelayedScaleRight;
         cd->cd_AddRoutine    = cd->cd_DelayedAddRoutine;
         cd->cd_Samples       = cd->cd_DelayedSamples;
+
+        // cd_DelayedSamples is for the delayed frequency
+        cd->cd_Add           = cd->cd_DelayedAdd;
+        cd->cd_FreqOK        = cd->cd_DelayedFreqOK;
+
+        cd->cd_VolDelayed    = FALSE;
+        cd->cd_FreqDelayed   = FALSE;
+        cd->cd_SoundDelayed  = FALSE;
         cd->cd_AntiClickCount = 0;
       }
       else
@@ -743,22 +804,15 @@ _AHI_SetEffect( ULONG*                   effect,
     {
       struct AHIEffMasterVolume *emv = (struct AHIEffMasterVolume *) effect;
       
-      if(audioctrl->ahiac_SetMasterVolume != emv->ahiemv_Volume)
-      {
-        audioctrl->ahiac_SetMasterVolume = emv->ahiemv_Volume;
-        rc = update_MasterVolume( audioctrl );
-      }
+      audioctrl->ahiac_SetMasterVolume = emv->ahiemv_Volume;
+      rc = AHIE_OK;
       break;
     }
 
     case AHIET_MASTERVOLUME|AHIET_CANCEL:
-
-      if(audioctrl->ahiac_SetMasterVolume != 0x10000)
-      {
-        audioctrl->ahiac_SetMasterVolume = 0x10000;
-        rc = update_MasterVolume( audioctrl );
-      }
-      break;    
+      audioctrl->ahiac_SetMasterVolume = 0x10000;
+      rc = AHIE_OK;
+      break;
 
   /*
    *  OUTPUTBUFFER
@@ -942,6 +996,7 @@ _AHI_LoadSound( UWORD                    sound,
 
       switch(si->ahisi_Type)
       {
+#ifndef AHI_MIX_NO_32BIT_71
         case AHIST_L7_1:
 	  if( (audioctrl->ac.ahiac_Flags & AHIACF_HIFI) == 0 )
 	  {
@@ -953,12 +1008,15 @@ _AHI_LoadSound( UWORD                    sound,
 	    // Fall through ...
 	  }
 	  
+#endif
         case AHIST_M8S:
         case AHIST_M16S:
         case AHIST_S8S:
         case AHIST_S16S:
+#ifndef AHI_MIX_NO_32BIT_71
         case AHIST_M32S:
         case AHIST_S32S:
+#endif
           /* AHI_FreeAudio() will deallocate...  */
 
           audioctrl->ahiac_SoundDatas[sound].sd_Type   = si->ahisi_Type;
@@ -1322,7 +1380,7 @@ _AHI_SampleFrameSize( ULONG           sampletype,
   if(AHIBase->ahib_DebugLevel >= AHI_DEBUG_LOW)
   {
     Debug_SampleFrameSize(sampletype);
-    KPrintF("=>%ld\n",type2bytes[sampletype]);
+    KPrintF("=>%ld\n",result);
   }
 
   return result;

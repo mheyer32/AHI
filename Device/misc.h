@@ -35,9 +35,6 @@ struct Node *
 FindNode ( struct List *list,
            struct Node *node );
 
-int
-Fixed2Shift( Fixed f );
-
 void
 ReqA( const char* text, APTR args );
 
@@ -100,10 +97,5 @@ PostTimerFunc( struct Hook*             hook,
 	       struct AHIPrivAudioCtrl* audioctrl,
 	       void*                    null );
 
-BOOL
-PreTimer( struct AHIPrivAudioCtrl* audioctrl );
-
-void
-PostTimer( struct AHIPrivAudioCtrl* audioctrl );
 
 #endif /* ahi_misc_h */

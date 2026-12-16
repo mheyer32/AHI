@@ -113,9 +113,11 @@ $(MODEFILE):	$(MODEFILE).o
 $(MODEFILE).o:	MODEFILE.s $(MODEFILE).s
 	$(AS) $(ASFLAGS) $^ -o $@
 
+# sfdc 1.11f prints a stray comma before the first argument with --libarg=last
 gatestubs.c:	$(top_srcdir)/Include/SFD/ahi_sub_lib.sfd
 	$(SFDC) --mode=gatestubs --gateprefix=gw --libprefix=_ --libarg=last \
 	        --addvectors=library --target=$(host) $^ -o $@
+	sed -i 's/(, /(/' $@
 
 gatestubs.h:	$(top_srcdir)/Include/SFD/ahi_sub_lib.sfd
 	$(SFDC) --mode=gateproto --gateprefix=gw --libprefix=_ --libarg=last \
@@ -127,6 +129,7 @@ gatestubs.o:	gatestubs.c
 camdstubs.c:	camd_drv.sfd
 	$(SFDC) --mode=gatestubs --gateprefix=gw --libprefix=_ --libarg=last \
 	        --target=$(host) $^ -o $@
+	sed -i 's/(, /(/' $@
 
 camdstubs.h:	camd_drv.sfd
 	$(SFDC) --mode=gateproto --gateprefix=gw --libprefix=_ --libarg=last \

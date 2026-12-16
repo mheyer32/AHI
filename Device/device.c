@@ -519,7 +519,10 @@ InitUnit ( ULONG unit,
       }
 
       if(!iounit->Process)
+      {
+        FreeVec(iounit->Voices);
         FreeVec(iounit);
+      }
       else
         AHIBase->ahib_DevUnits[unit] = iounit;
 
@@ -579,30 +582,33 @@ ReadConfig ( struct AHIDevUnit *iounit,
   struct IFFHandle *iff;
   struct StoredProperty *prhd,*ahig;
   struct CollectionItem *ci;
-  ULONG *mode;
+  ULONG unit = iounit ? iounit->UnitNum : AHI_NO_UNIT;
+  struct AHIUnitPrefs prefs;
+
+  // Other programs use the settings in AHIBase while the file is being read,
+  // so they are changed at the end of the function.
+
+  prefs.ahiup_AudioMode = AHI_INVALID_ID;
+  prefs.ahiup_Frequency = 10000;
 
   if(iounit)
   {
     /* Internal defaults for device unit */
-    iounit->AudioMode       = AHI_INVALID_ID;   // See at the end of the function!
-    iounit->Frequency       = 10000;
-    iounit->Channels        = 4;
-    iounit->MonitorVolume   = ~0;
-    iounit->InputGain       = ~0;
-    iounit->OutputVolume    = ~0;
-    iounit->Input           = ~0;
-    iounit->Output          = ~0;
+    prefs.ahiup_Channels      = 4;
+    prefs.ahiup_MonitorVolume = ~0;
+    prefs.ahiup_InputGain     = ~0;
+    prefs.ahiup_OutputVolume  = ~0;
+    prefs.ahiup_Input         = ~0;
+    prefs.ahiup_Output        = ~0;
   }
   else
   {
     /* Internal defaults for low-level mode */
-    AHIBase->ahib_AudioMode       = AHI_INVALID_ID;
-    AHIBase->ahib_Frequency       = 10000;
-    AHIBase->ahib_MonitorVolume   = 0x00000;
-    AHIBase->ahib_InputGain       = 0x10000;
-    AHIBase->ahib_OutputVolume    = 0x10000;
-    AHIBase->ahib_Input           = 0;
-    AHIBase->ahib_Output          = 0;
+    prefs.ahiup_MonitorVolume = 0x00000;
+    prefs.ahiup_InputGain     = 0x10000;
+    prefs.ahiup_OutputVolume  = 0x10000;
+    prefs.ahiup_Input         = 0;
+    prefs.ahiup_Output        = 0;
   }
 
   if((iff=AllocIFF()))
@@ -623,7 +629,7 @@ ReadConfig ( struct AHIDevUnit *iounit,
             prhd=FindProp(iff,ID_PREF,ID_PRHD);
             ahig=FindProp(iff,ID_PREF,ID_AHIG);
             
-            if(ahig)
+            if(ahig && ahig->sp_Size >= (LONG) sizeof(UWORD))
             {
               struct AHIGlobalPrefs *globalprefs;
 	      UWORD debug_level;
@@ -695,53 +701,20 @@ ReadConfig ( struct AHIDevUnit *iounit,
             ci=FindCollection(iff,ID_PREF,ID_AHIU);
             while(ci)
             {
-              struct AHIUnitPrefs *unitprefs;
-
-              unitprefs = (struct AHIUnitPrefs *)ci->ci_Data;
-
-              if(iounit)
+              if(ci->ci_Size > 0 && *(UBYTE *) ci->ci_Data == unit)
               {
-                if(unitprefs->ahiup_Unit == iounit->UnitNum)
-                {
-                  iounit->AudioMode       = unitprefs->ahiup_AudioMode;
-                  iounit->Frequency       = unitprefs->ahiup_Frequency;
-                  iounit->Channels        = unitprefs->ahiup_Channels;
-                  iounit->MonitorVolume   = unitprefs->ahiup_MonitorVolume;
-                  iounit->InputGain       = unitprefs->ahiup_InputGain;
-                  iounit->OutputVolume    = unitprefs->ahiup_OutputVolume;
-                  iounit->Input           = unitprefs->ahiup_Input;
-                  iounit->Output          = unitprefs->ahiup_Output;
+                // What a short chunk doesn't have keeps its default
+                CopyMem(ci->ci_Data, &prefs, ci->ci_Size < (LONG) sizeof prefs ?
+                                             ci->ci_Size : (LONG) sizeof prefs);
 
-		  EndianSwap( sizeof (ULONG), &iounit->AudioMode );
-		  EndianSwap( sizeof (ULONG), &iounit->Frequency );
-		  EndianSwap( sizeof (UWORD), &iounit->Channels );
-		  EndianSwap( sizeof (Fixed), &iounit->MonitorVolume );
-		  EndianSwap( sizeof (Fixed), &iounit->InputGain );
-		  EndianSwap( sizeof (Fixed), &iounit->OutputVolume );
-		  EndianSwap( sizeof (ULONG), &iounit->Input );
-		  EndianSwap( sizeof (ULONG), &iounit->Output );
-                }
-              }
-              else
-              {
-                if(unitprefs->ahiup_Unit == AHI_NO_UNIT)
-                {
-                  AHIBase->ahib_AudioMode       = unitprefs->ahiup_AudioMode;
-                  AHIBase->ahib_Frequency       = unitprefs->ahiup_Frequency;
-                  AHIBase->ahib_MonitorVolume   = unitprefs->ahiup_MonitorVolume;
-                  AHIBase->ahib_InputGain       = unitprefs->ahiup_InputGain;
-                  AHIBase->ahib_OutputVolume    = unitprefs->ahiup_OutputVolume;
-                  AHIBase->ahib_Input           = unitprefs->ahiup_Input;
-                  AHIBase->ahib_Output          = unitprefs->ahiup_Output;
-
-		  EndianSwap( sizeof (ULONG), &AHIBase->ahib_AudioMode);
-		  EndianSwap( sizeof (ULONG), &AHIBase->ahib_Frequency);
-		  EndianSwap( sizeof (Fixed), &AHIBase->ahib_MonitorVolume);
-		  EndianSwap( sizeof (Fixed), &AHIBase->ahib_InputGain);
-		  EndianSwap( sizeof (Fixed), &AHIBase->ahib_OutputVolume);
-		  EndianSwap( sizeof (ULONG), &AHIBase->ahib_Input);
-		  EndianSwap( sizeof (ULONG), &AHIBase->ahib_Output);
-                }
+                EndianSwap( sizeof (ULONG), &prefs.ahiup_AudioMode );
+                EndianSwap( sizeof (ULONG), &prefs.ahiup_Frequency );
+                EndianSwap( sizeof (UWORD), &prefs.ahiup_Channels );
+                EndianSwap( sizeof (Fixed), &prefs.ahiup_MonitorVolume );
+                EndianSwap( sizeof (Fixed), &prefs.ahiup_InputGain );
+                EndianSwap( sizeof (Fixed), &prefs.ahiup_OutputVolume );
+                EndianSwap( sizeof (ULONG), &prefs.ahiup_Input );
+                EndianSwap( sizeof (ULONG), &prefs.ahiup_Output );
               }
 
               ci=ci->ci_Next;
@@ -758,13 +731,31 @@ ReadConfig ( struct AHIDevUnit *iounit,
   // Avoids calling AHI_BestAudioID if not neccessary (faster startup time,
   // since doesn't open all sub libraries.
 
-  if(iounit)
-    mode = &iounit->AudioMode;
-  else
-    mode = &AHIBase->ahib_AudioMode;
-  if(mode[0] == (ULONG) AHI_INVALID_ID)
+  if(prefs.ahiup_AudioMode == (ULONG) AHI_INVALID_ID)
   { static const Tag tags[] = { AHIDB_Realtime,TRUE,TAG_DONE };
-    mode[0] = AHI_BestAudioIDA((struct TagItem *)tags);
+    prefs.ahiup_AudioMode = AHI_BestAudioIDA((struct TagItem *)tags);
+  }
+
+  if(iounit)
+  {
+    iounit->AudioMode       = prefs.ahiup_AudioMode;
+    iounit->Frequency       = prefs.ahiup_Frequency;
+    iounit->Channels        = prefs.ahiup_Channels;
+    iounit->MonitorVolume   = prefs.ahiup_MonitorVolume;
+    iounit->InputGain       = prefs.ahiup_InputGain;
+    iounit->OutputVolume    = prefs.ahiup_OutputVolume;
+    iounit->Input           = prefs.ahiup_Input;
+    iounit->Output          = prefs.ahiup_Output;
+  }
+  else
+  {
+    AHIBase->ahib_AudioMode       = prefs.ahiup_AudioMode;
+    AHIBase->ahib_Frequency       = prefs.ahiup_Frequency;
+    AHIBase->ahib_MonitorVolume   = prefs.ahiup_MonitorVolume;
+    AHIBase->ahib_InputGain       = prefs.ahiup_InputGain;
+    AHIBase->ahib_OutputVolume    = prefs.ahiup_OutputVolume;
+    AHIBase->ahib_Input           = prefs.ahiup_Input;
+    AHIBase->ahib_Output          = prefs.ahiup_Output;
   }
 
   return TRUE;
@@ -858,6 +849,7 @@ FreeHardware ( struct AHIDevUnit *iounit,
     }
     AHI_FreeAudio(iounit->AudioCtrl);
     iounit->AudioCtrl = NULL;
+    iounit->RecordBuffer = NULL;        // It was the driver's
     iounit->IsRecording = FALSE;
     iounit->IsPlaying = FALSE;
     iounit->ValidRecord = FALSE;
@@ -934,12 +926,12 @@ DevProc( void )
     }
   }
 
-  /* Reply to our startup message */
-  ReplyMsg(&sm->Msg);
-
   if(iounit->Process)
   {
     ULONG  waitmask,signals;
+
+    /* Reply to our startup message */
+    ReplyMsg(&sm->Msg);
 
     waitmask = (1L << signalbit)
              | SIGBREAKF_CTRL_E    // Dummy signal to wake up task
@@ -965,10 +957,15 @@ DevProc( void )
       {
         struct AHIRequest *ioreq;
 
+        // AbortIO() must find every request, at the port or in a list
+        AHIObtainSemaphore(&iounit->Lock);
+
         while((ioreq = (struct AHIRequest *) GetMsg(&iounit->Unit.unit_MsgPort)))
         {
           PerformIO(ioreq,AHIBase);
         }
+
+        AHIReleaseSemaphore(&iounit->Lock);
       }
       
       if(signals & (1L << iounit->PlaySignal))
@@ -997,10 +994,16 @@ DevProc( void )
   iounit->PlaySignal = -1;
   FreeVec(iounit->ChannelInfoStruct);
 
+  // The receiver frees iounit and may unload this code
+  Forbid();
+
   if(iounit->Process)
   {
-    Forbid();
     Signal((struct Task *) iounit->Process, 1UL << iounit->SyncSignal);
+  }
+  else
+  {
+    ReplyMsg(&sm->Msg);
   }
   FreeSignal(signalbit);
 }

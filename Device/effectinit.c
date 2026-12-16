@@ -48,60 +48,6 @@
 
 
 /******************************************************************************
-** MASTERVOLUME ***************************************************************
-******************************************************************************/
-
-BOOL 
-update_MasterVolume ( struct AHIPrivAudioCtrl *audioctrl )
-{
-  struct Library        *AHIsubBase;
-  struct AHIChannelData *cd;
-  Fixed                  volume;
-  int                    i;
-
-  /* In V5, clipping is always used:
-   *
-   * if(audioctrl->ac.ahiac_Flags & AHIACF_CLIPPING)
-   * {
-   *   volume = 0x10000;
-   * }
-   * else
-   * {
-   *  volume = audioctrl->ahiac_SetMasterVolume;
-   * }
-   */
-
-  volume = 0x10000;
-
-  /* Scale to what the echo effect think is best... */
-  volume = (volume * (audioctrl->ahiac_EchoMasterVolume >> 8)) >> 8;
-
-  /* This is the actual master volume in use */
-  audioctrl->ahiac_MasterVolume = volume;
-
-  /* Update volume for channels */
-
-  AHIsubBase = audioctrl->ahiac_SubLib;
-
-  AHIsub_Disable(&audioctrl->ac);
-
-  for(i = audioctrl->ac.ahiac_Channels, cd = audioctrl->ahiac_ChannelDatas;
-      i > 0;
-      i--, cd++)
-  {
-    SelectAddRoutine(cd->cd_VolumeLeft, cd->cd_VolumeRight, cd->cd_Type, audioctrl,
-                     &cd->cd_ScaleLeft, &cd->cd_ScaleRight, (ADDFUNC**) &cd->cd_AddRoutine);
-    SelectAddRoutine(cd->cd_NextVolumeLeft, cd->cd_NextVolumeRight, cd->cd_NextType, audioctrl,
-                     &cd->cd_NextScaleLeft, &cd->cd_NextScaleRight, (ADDFUNC**) &cd->cd_NextAddRoutine);
-  }
-
-  AHIsub_Enable(&audioctrl->ac);
-
-  return TRUE;
-}
-
-
-/******************************************************************************
 ** DSPECHO ********************************************************************
 ******************************************************************************/
 
@@ -109,12 +55,13 @@ update_MasterVolume ( struct AHIPrivAudioCtrl *audioctrl )
 #define mode_32bit  2
 #define mode_multi  4
 
-BOOL
+ULONG
 update_DSPEcho ( struct AHIEffDSPEcho *echo,
                  struct AHIPrivAudioCtrl *audioctrl )
 {
   ULONG size, samplesize;
-  struct Echo *es;
+  Fixed feedback = echo->ahiede_Feedback;
+  struct Echo *es, *old;
 
   ULONG data_flags = MEMF_ANY;
   
@@ -151,7 +98,7 @@ update_DSPEcho ( struct AHIEffDSPEcho *echo,
       break;
       
     default:
-      return FALSE; // Panic
+      return AHIE_UNKNOWN; // Panic
   }
 
   size = samplesize * (echo->ahiede_Delay + audioctrl->ac.ahiac_MaxBuffSamples);
@@ -190,21 +137,20 @@ update_DSPEcho ( struct AHIEffDSPEcho *echo,
 	break;
     }
 
+    // At 1.0, the sum of the products doesn't fit in 32 bits
+    if(feedback > 0xffff) feedback = 0xffff;
+
     es->ahiecho_Delay      = echo->ahiede_Delay;
     es->ahiecho_MixD       = echo->ahiede_Mix;
     es->ahiecho_MixN       = 0x10000 - echo->ahiede_Mix;
-    es->ahiecho_FeedbackDO = (echo->ahiede_Feedback >> 8) *
+    es->ahiecho_FeedbackDO = (feedback >> 8) *
                              (echo->ahiede_Cross >> 8);
-    es->ahiecho_FeedbackDS = (echo->ahiede_Feedback >> 8) *
+    es->ahiecho_FeedbackDS = (feedback >> 8) *
                              ((0x10000 - echo->ahiede_Cross) >> 8);
-    es->ahiecho_FeedbackNO = ((0x10000 - echo->ahiede_Feedback) >> 8) *
+    es->ahiecho_FeedbackNO = ((0x10000 - feedback) >> 8) *
                              (echo->ahiede_Cross >> 8);
-    es->ahiecho_FeedbackNS = ((0x10000 - echo->ahiede_Feedback) >> 8) *
+    es->ahiecho_FeedbackNS = ((0x10000 - feedback) >> 8) *
                              ((0x10000 - echo->ahiede_Cross) >> 8);
-
-    audioctrl->ahiac_EchoMasterVolume = 0x10000;
-
-    update_MasterVolume( audioctrl );
 
     switch(mode)
     {
@@ -236,17 +182,19 @@ update_DSPEcho ( struct AHIEffDSPEcho *echo,
       // Should not happen!
       default:
         AHIFreeVec(es);
-        return FALSE;
+        return AHIE_UNKNOWN;
     }
 
     // Structure filled, make it available to the mixing routine
 
+    old = audioctrl->ahiac_EffDSPEchoStruct;
     audioctrl->ahiac_EffDSPEchoStruct = es;
+    AHIFreeVec(old);
 
-    return TRUE;
+    return AHIE_OK;
   }
 
-  return FALSE;
+  return AHIE_NOMEM;
 }
 
 
@@ -258,9 +206,6 @@ free_DSPEcho ( struct AHIPrivAudioCtrl *audioctrl )
   // Hide it from mixing routine before freeing it!
   audioctrl->ahiac_EffDSPEchoStruct = NULL;
   AHIFreeVec(p);
-
-  audioctrl->ahiac_EchoMasterVolume = 0x10000;
-  update_MasterVolume( audioctrl );
 }
 
 
@@ -292,7 +237,7 @@ addchannel ( struct AHIChannelData **list, struct AHIChannelData *cd )
   cd->cd_Succ = NULL;
 }
 
-BOOL 
+ULONG
 update_DSPMask ( struct AHIEffDSPMask *mask,
                  struct AHIPrivAudioCtrl *audioctrl )
 {
@@ -303,7 +248,7 @@ update_DSPMask ( struct AHIEffDSPMask *mask,
 
   if(mask->ahiedm_Channels != audioctrl->ac.ahiac_Channels)
   {
-    return FALSE;
+    return AHIE_UNKNOWN;
   }
 
   cd = audioctrl->ahiac_ChannelDatas;
@@ -334,7 +279,7 @@ update_DSPMask ( struct AHIEffDSPMask *mask,
 
   AHIsub_Enable(&audioctrl->ac);
 
-  return TRUE;
+  return AHIE_OK;
 }
 
 
@@ -349,12 +294,12 @@ clear_DSPMask ( struct AHIPrivAudioCtrl *audioctrl )
 
   cd = audioctrl->ahiac_ChannelDatas;
 
-  audioctrl->ahiac_WetList = cd;
-  audioctrl->ahiac_DryList = NULL;
-
   AHIsubBase = audioctrl->ahiac_SubLib;
 
   AHIsub_Disable(&audioctrl->ac);
+
+  audioctrl->ahiac_WetList = cd;
+  audioctrl->ahiac_DryList = NULL;
 
   for(i = 0; i < audioctrl->ac.ahiac_Channels - 1; i++)
   {

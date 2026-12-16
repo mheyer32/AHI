@@ -22,8 +22,6 @@
 
 #include "addroutines.h"
 
-typedef long long LONGLONG;
-
 /******************************************************************************
 ** Add-Routines ***************************************************************
 ******************************************************************************/
@@ -278,15 +276,6 @@ AddWords71( ADDARGS )
   return i;
 }
 
-#undef offseti
-#undef offsetf
-
-/*****************************************************************************/
-
-#define offseti ( (long) ( offset >> 32 ) )
-
-#define offsetf ( offset & 0xffffffffULL )
-
 LONG
 AddLong71( ADDARGS )
 {
@@ -312,7 +301,7 @@ AddLong71( ADDARGS )
 
     endpoint = src[ offseti ];
 
-    startpoint += (LONG) (((LONGLONG) (endpoint - startpoint) * offsetf ) >> 32);
+    startpoint = LINEAR( startpoint, endpoint );
 
     if( StopAtZero &&
         ( ( lastpoint < 0 && startpoint >= 0 ) ||
@@ -323,8 +312,8 @@ AddLong71( ADDARGS )
 
     lastpoint = startpoint;
 
-    dst[ 0 ] += (LONG) ( ( (LONGLONG) ScaleLeft * startpoint ) >> 16 );
-    dst[ 1 ] += (LONG) ( ( (LONGLONG) ScaleRight * startpoint ) >> 16 );
+    dst[ 0 ] += Scale( ScaleLeft, startpoint );
+    dst[ 1 ] += Scale( ScaleRight, startpoint );
     dst += 8;
 
     offset += Add;
@@ -366,8 +355,8 @@ AddLongs71( ADDARGS )
     endpointL = src[ offseti * 2 + 0 ];
     endpointR = src[ offseti * 2 + 1 ];
 
-    startpointL += (LONG) (((LONGLONG) (endpointL - startpointL) * offsetf ) >> 32);
-    startpointR += (LONG) (((LONGLONG) (endpointR - startpointR) * offsetf ) >> 32);
+    startpointL = LINEAR( startpointL, endpointL );
+    startpointR = LINEAR( startpointR, endpointR );
 
     if( StopAtZero &&
         ( ( lastpointL < 0 && startpointL >= 0 ) ||
@@ -381,8 +370,8 @@ AddLongs71( ADDARGS )
     lastpointL = startpointL;
     lastpointR = startpointR;
 
-    dst[ 0 ] += (LONG) ( ( (LONGLONG) ScaleLeft * startpointL ) >> 16 );
-    dst[ 1 ] += (LONG) ( ( (LONGLONG) ScaleRight * startpointR ) >> 16 );
+    dst[ 0 ] += Scale( ScaleLeft, startpointL );
+    dst[ 1 ] += Scale( ScaleRight, startpointR );
     dst += 8;
 
     offset += Add;
@@ -457,14 +446,14 @@ Add7171( ADDARGS71 )
     endpointC   = src[ offseti * 8 + 6 ];
     endpointLFE = src[ offseti * 8 + 7 ];
 
-    startpointL   += (LONG) (((LONGLONG) (endpointL   - startpointL)   * offsetf ) >> 32);
-    startpointR   += (LONG) (((LONGLONG) (endpointR   - startpointR)   * offsetf ) >> 32);
-    startpointRL  += (LONG) (((LONGLONG) (endpointRL  - startpointRL)  * offsetf ) >> 32);
-    startpointRR  += (LONG) (((LONGLONG) (endpointRR  - startpointRR)  * offsetf ) >> 32);
-    startpointSL  += (LONG) (((LONGLONG) (endpointSL  - startpointSL)  * offsetf ) >> 32);
-    startpointSR  += (LONG) (((LONGLONG) (endpointSR  - startpointSR)  * offsetf ) >> 32);
-    startpointC   += (LONG) (((LONGLONG) (endpointC   - startpointC)   * offsetf ) >> 32);
-    startpointLFE += (LONG) (((LONGLONG) (endpointLFE - startpointLFE) * offsetf ) >> 32);
+    startpointL   = LINEAR( startpointL,   endpointL   );
+    startpointR   = LINEAR( startpointR,   endpointR   );
+    startpointRL  = LINEAR( startpointRL,  endpointRL  );
+    startpointRR  = LINEAR( startpointRR,  endpointRR  );
+    startpointSL  = LINEAR( startpointSL,  endpointSL  );
+    startpointSR  = LINEAR( startpointSR,  endpointSR  );
+    startpointC   = LINEAR( startpointC,   endpointC   );
+    startpointLFE = LINEAR( startpointLFE, endpointLFE );
 
     if( StopAtZero &&
         ( ( lastpointL < 0 && startpointL >= 0 ) ||
@@ -484,14 +473,14 @@ Add7171( ADDARGS71 )
     lastpointC   = startpointC;
     lastpointLFE = startpointLFE;
 
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft  * startpointL   ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleRight * startpointR   ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft  * startpointRL  ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleRight * startpointRR  ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft  * startpointSL  ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleRight * startpointSR  ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) scale_mono * startpointC   ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) scale_mono * startpointLFE ) >> 16 );
+    *dst++ += Scale( ScaleLeft,  startpointL   );
+    *dst++ += Scale( ScaleRight, startpointR   );
+    *dst++ += Scale( ScaleLeft,  startpointRL  );
+    *dst++ += Scale( ScaleRight, startpointRR  );
+    *dst++ += Scale( ScaleLeft,  startpointSL  );
+    *dst++ += Scale( ScaleRight, startpointSR  );
+    *dst++ += Scale( scale_mono, startpointC   );
+    *dst++ += Scale( scale_mono, startpointLFE );
 
     offset += Add;
   }
@@ -741,15 +730,6 @@ AddWords71B( ADDARGS )
   return i;
 }
 
-#undef offseti
-#undef offsetf
-
-/*****************************************************************************/
-
-#define offseti ( (long) ( offset >> 32 ) )
-
-#define offsetf ( (long) ( 32768 - ( (unsigned long) ( offset & 0xffffffffULL ) >> 17 ) ) )
-
 LONG
 AddLong71B( ADDARGS )
 {
@@ -775,7 +755,7 @@ AddLong71B( ADDARGS )
 
     endpoint = src[ offseti ];
 
-    startpoint += (LONG) (((LONGLONG) (endpoint - startpoint) * offsetf ) >> 32);
+    startpoint = LINEAR( startpoint, endpoint );
 
     if( StopAtZero &&
         ( ( lastpoint < 0 && startpoint >= 0 ) ||
@@ -786,8 +766,8 @@ AddLong71B( ADDARGS )
 
     lastpoint = startpoint;
 
-    dst[ 0 ] += (LONG) ( ( (LONGLONG) ScaleLeft * startpoint ) >> 16 );
-    dst[ 1 ] += (LONG) ( ( (LONGLONG) ScaleRight * startpoint ) >> 16 );
+    dst[ 0 ] += Scale( ScaleLeft, startpoint );
+    dst[ 1 ] += Scale( ScaleRight, startpoint );
     dst += 8;
 
     offset -= Add;
@@ -829,8 +809,8 @@ AddLongs71B( ADDARGS )
     endpointL = src[ offseti * 2 + 0 ];
     endpointR = src[ offseti * 2 + 1 ];
 
-    startpointL += (LONG) (((LONGLONG) (endpointL - startpointL) * offsetf ) >> 32);
-    startpointR += (LONG) (((LONGLONG) (endpointR - startpointR) * offsetf ) >> 32);
+    startpointL = LINEAR( startpointL, endpointL );
+    startpointR = LINEAR( startpointR, endpointR );
 
     if( StopAtZero &&
         ( ( lastpointL < 0 && startpointL >= 0 ) ||
@@ -844,8 +824,8 @@ AddLongs71B( ADDARGS )
     lastpointL = startpointL;
     lastpointR = startpointR;
 
-    dst[ 0 ] += (LONG) ( ( (LONGLONG) ScaleLeft * startpointL ) >> 16 );
-    dst[ 1 ] += (LONG) ( ( (LONGLONG) ScaleRight * startpointR ) >> 16 );
+    dst[ 0 ] += Scale( ScaleLeft, startpointL );
+    dst[ 1 ] += Scale( ScaleRight, startpointR );
     dst += 8;
 
     offset -= Add;
@@ -920,14 +900,14 @@ Add7171B( ADDARGS71 )
     endpointC   = src[ offseti * 8 + 6 ];
     endpointLFE = src[ offseti * 8 + 7 ];
 
-    startpointL   += (LONG) (((LONGLONG) (endpointL   - startpointL)   * offsetf ) >> 32);
-    startpointR   += (LONG) (((LONGLONG) (endpointR   - startpointR)   * offsetf ) >> 32);
-    startpointRL  += (LONG) (((LONGLONG) (endpointRL  - startpointRL)  * offsetf ) >> 32);
-    startpointRR  += (LONG) (((LONGLONG) (endpointRR  - startpointRR)  * offsetf ) >> 32);
-    startpointSL  += (LONG) (((LONGLONG) (endpointSL  - startpointSL)  * offsetf ) >> 32);
-    startpointSR  += (LONG) (((LONGLONG) (endpointSR  - startpointSR)  * offsetf ) >> 32);
-    startpointC   += (LONG) (((LONGLONG) (endpointC   - startpointC)   * offsetf ) >> 32);
-    startpointLFE += (LONG) (((LONGLONG) (endpointLFE - startpointLFE) * offsetf ) >> 32);
+    startpointL   = LINEAR( startpointL,   endpointL   );
+    startpointR   = LINEAR( startpointR,   endpointR   );
+    startpointRL  = LINEAR( startpointRL,  endpointRL  );
+    startpointRR  = LINEAR( startpointRR,  endpointRR  );
+    startpointSL  = LINEAR( startpointSL,  endpointSL  );
+    startpointSR  = LINEAR( startpointSR,  endpointSR  );
+    startpointC   = LINEAR( startpointC,   endpointC   );
+    startpointLFE = LINEAR( startpointLFE, endpointLFE );
 
     if( StopAtZero &&
         ( ( lastpointL < 0 && startpointL >= 0 ) ||
@@ -947,14 +927,14 @@ Add7171B( ADDARGS71 )
     lastpointC   = startpointC;
     lastpointLFE = startpointLFE;
 
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft  * startpointL   ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleRight * startpointR   ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft  * startpointRL  ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleRight * startpointRR  ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleLeft  * startpointSL  ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) ScaleRight * startpointSR  ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) scale_mono * startpointC   ) >> 16 );
-    *dst++ += (LONG) ( ( (LONGLONG) scale_mono * startpointLFE ) >> 16 );
+    *dst++ += Scale( ScaleLeft,  startpointL   );
+    *dst++ += Scale( ScaleRight, startpointR   );
+    *dst++ += Scale( ScaleLeft,  startpointRL  );
+    *dst++ += Scale( ScaleRight, startpointRR  );
+    *dst++ += Scale( ScaleLeft,  startpointSL  );
+    *dst++ += Scale( ScaleRight, startpointSR  );
+    *dst++ += Scale( scale_mono, startpointC   );
+    *dst++ += Scale( scale_mono, startpointLFE );
 
     offset -= Add;
   }

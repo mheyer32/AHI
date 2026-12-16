@@ -93,6 +93,7 @@ extern struct state state;
 extern struct args args;
 
 extern BOOL SaveIcons;
+extern BOOL FromWorkbench;
 
 void NewSettings(char * );
 void NewUnit(int );

@@ -223,7 +223,7 @@ _AHI_NextAudioID( ULONG           id,
 
     if(id != AHI_INVALID_ID)
     {
-      while(node != NULL)
+      while(node->ahidbn_MinNode.mln_Succ != NULL)
       {
         ULONG thisid;
         
@@ -404,7 +404,6 @@ _AHI_AddAudioMode( struct TagItem* DBtags,
       rc = TRUE;
     }
 
-unlock:
     UnlockDatabase(audiodb);
   }
 
@@ -466,16 +465,6 @@ _AHI_RemoveAudioMode( ULONG           id,
     Debug_RemoveAudioMode(id);
   }
 
-
-  /* Why ?? */
-
-  audiodb = LockDatabaseWrite();
-
-  if(audiodb != NULL)
-  {
-    UnlockDatabase(audiodb);
-  }
-
   audiodb = LockDatabaseWrite();
 
   if(audiodb != NULL)
@@ -495,28 +484,7 @@ _AHI_RemoveAudioMode( ULONG           id,
         }
       }
 
-      // Remove the entire database if it's empty
-
-      Forbid();
-
-      if(audiodb->ahidb_AudioModes.mlh_Head->mln_Succ == NULL)
-      {
-        UnlockDatabase(audiodb);
-
-        audiodb = (struct AHI_AudioDatabase *) FindSemaphore(ADB_NAME);
-
-        if(audiodb != NULL)
-        {
-          RemSemaphore((struct SignalSemaphore *) audiodb);
-          FreeVec(audiodb);
-        }
-
-        audiodb = NULL;
-
-      }
-
-      Permit();
-
+      // An empty database stays: somebody may be waiting for its semaphore
     }
     UnlockDatabase(audiodb);
   }
@@ -577,6 +545,7 @@ _AHI_LoadModeFile( UBYTE*          name,
   ULONG rc=FALSE;
   struct FileInfoBlock  *fib;
   BPTR  lock,thisdir;
+  LONG  error;
 
   if(AHIBase->ahib_DebugLevel >= AHI_DEBUG_HIGH)
   {
@@ -634,7 +603,9 @@ _AHI_LoadModeFile( UBYTE*          name,
         }
       }
 
+      error = IoErr();          // UnLock() may change it
       UnLock(lock);
+      SetIoErr(error);
     }
 
     FreeDosObject(DOS_FIB,fib);
@@ -656,20 +627,22 @@ AddModeFile ( UBYTE *filename )
   struct IFFHandle *iff;
   struct StoredProperty *name,*data;
   struct CollectionItem *ci;
-  struct TagItem *tag,*tstate;
+  struct TagItem *tag;
   struct TagItem extratags[]=
   {
-    { AHIDB_Driver,         0 },
+    { AHIDB_Driver,         (ULONG) "" },
     { AHIDB_Data,           0 },
     { AHIDB_DriverBaseName, (ULONG) (IS_MORPHOS ? "MOSSYS:DEVS/AHI" : "DEVS:AHI") },
     { TAG_MORE,             0 }
   };
   ULONG rc=FALSE;
+  LONG  error=ERROR_NO_FREE_STORE;
 
   iff = AllocIFF();
 
   if(iff != NULL)
   {
+    error = ERROR_OBJECT_WRONG_TYPE;
 
     iff->iff_Stream = (ULONG) Open(filename, MODE_OLDFILE);
 
@@ -730,55 +703,64 @@ AddModeFile ( UBYTE *filename )
                 }
               }
 
-              extratags[0].ti_Data = (ULONG) name->sp_Data;
-
-              // Now verify that the driver can really be opened
-
-              strcpy( driver_name, IS_MORPHOS ? "MOSSYS:DEVS/AHI/" : "DEVS:AHI/" );
-              strncat( driver_name, name->sp_Data, 100 );
-              strcat( driver_name, ".audio" );
-
-              driver_base = OpenLibrary( driver_name, DriverVersion );
-              if( driver_base == NULL )
+              // A name that is not a string is not opened
+              if( rc )
               {
-                if (IS_MORPHOS == 0)
-                {
-                  rc = FALSE;
-                }
-                else
-                {
-                  // Make it MOSSYS:DEVS:AHI/...
-                  //                    ^
-                  driver_name[7 + 4] = ':';
+                extratags[0].ti_Data = (ULONG) name->sp_Data;
 
-				// Try "DEVS:AHI/...."
-				//
-                  driver_base = OpenLibrary( driver_name + 7, DriverVersion );
-                  if( driver_base == NULL )
+                // Now verify that the driver can really be opened
+
+                strcpy( driver_name, IS_MORPHOS ? "MOSSYS:DEVS/AHI/" : "DEVS:AHI/" );
+                strncat( driver_name, name->sp_Data, 100 );
+                strcat( driver_name, ".audio" );
+
+                driver_base = OpenLibrary( driver_name, DriverVersion );
+                if( driver_base == NULL )
+                {
+                  error = ERROR_INVALID_RESIDENT_LIBRARY;
+
+                  if (IS_MORPHOS == 0)
                   {
                     rc = FALSE;
                   }
                   else
                   {
-                    // It is a DEVS:AHI driver!
-                    extratags[2].ti_Data = (ULONG) "DEVS:AHI";
+                    // Make it MOSSYS:DEVS:AHI/...
+                    //                    ^
+                    driver_name[7 + 4] = ':';
 
-                    CloseLibrary( driver_base );
+                    // Try "DEVS:AHI/...."
+                    //
+                    driver_base = OpenLibrary( driver_name + 7, DriverVersion );
+                    if( driver_base == NULL )
+                    {
+                      rc = FALSE;
+                    }
+                    else
+                    {
+                      // It is a DEVS:AHI driver!
+                      extratags[2].ti_Data = (ULONG) "DEVS:AHI";
+
+                      CloseLibrary( driver_base );
+                    }
                   }
                 }
-              }
-              else
-              {
-                CloseLibrary( driver_base );
+                else
+                {
+                  CloseLibrary( driver_base );
+                }
               }
             }
 
-            if(data != NULL)
+            if(rc && data != NULL)
             {
-              if( name->sp_Size <= 0 )
+              // The first long is the size, AHI_AddAudioMode() copies that much
+
+              if( data->sp_Size < (LONG) sizeof(ULONG) ||
+                  *(ULONG *) data->sp_Data > (ULONG) data->sp_Size )
               {
-                Req( "%s:\nAUDD chunk has illegal size: %ld.", 
-                     (ULONG) filename, name->sp_Size );
+                Req( "%s:\nAUDD chunk has illegal size: %ld.",
+                     (ULONG) filename, data->sp_Size );
 
                 rc = FALSE;
               }
@@ -788,69 +770,49 @@ AddModeFile ( UBYTE *filename )
 
             while(rc && ci != NULL)
             {
-              // Relocate loaded taglist
+              UBYTE *end = (UBYTE *) ci->ci_Data + ci->ci_Size;
 
-              tstate = (struct TagItem *) ci->ci_Data;
+              // Relocate loaded taglist. All of it must be within the chunk.
 
-              while( rc && ( tag = NextTagItem( &tstate ) ) != NULL )
+              for( tag = (struct TagItem *) ci->ci_Data; rc; ++tag )
               {
-		EndianSwap( sizeof tag->ti_Tag, &tag->ti_Tag );
-		EndianSwap( sizeof tag->ti_Data, &tag->ti_Data );
-		
-                if(tag->ti_Tag & (AHI_TagBaseR ^ AHI_TagBase))
+                rc = (UBYTE *) &tag->ti_Data <= end;
+
+                if( rc )
                 {
-                  tag->ti_Data += (ULONG) ci->ci_Data;
-                }
-               
-                rc = FALSE;
- 
-                switch( tag->ti_Tag )
-                {
-                  case AHIDB_Name:
+                  EndianSwap( sizeof tag->ti_Tag, &tag->ti_Tag );
+
+                  if( tag->ti_Tag == TAG_DONE )
                   {
-                    // Make sure the string is within the chuck and NUL-term.
-                    
-                    if( tag->ti_Data <  (ULONG) ci->ci_Data || 
-                        tag->ti_Data >= (ULONG) ci->ci_Data + ci->ci_Size )
-                    {
-                      Req( "%s:\nAUDM chunk contains an invalid string.", 
-                           (ULONG) filename );
-                    }
-                    else
-                    {
-                      LONG   i;
-                      STRPTR s;
-                      
-                      // Make sure string is NUL-terminated
-                
-                      for( s = (STRPTR) tag->ti_Data;
-                           (APTR) s < ci->ci_Data + ci->ci_Size;
-                           ++s )
-                      {
-                        if( *s == 0 )
-                        {
-                          rc = TRUE;
-                          break;
-                        }
-                      }
-                    }
-                    
                     break;
                   }
 
-                  default:
-                    rc = TRUE;
-                    break;
+                  // Nobody has checked the size of AHIDB_Data here
+                  rc = (UBYTE *) ( tag + 1 ) <= end && tag->ti_Tag != TAG_MORE &&
+                       tag->ti_Tag != TAG_SKIP && tag->ti_Tag != AHIDB_Data;
                 }
 
-                if( !rc )
+                if( rc )
                 {
-                  Req( "%s:\nAUDM chunk contains a string that is not "
-                       "NUL-terminated.", (ULONG) filename  );
+                  EndianSwap( sizeof tag->ti_Data, &tag->ti_Data );
+
+                  if( tag->ti_Tag & ( AHI_TagBaseR ^ AHI_TagBase ) )
+                  {
+                    // A NUL-terminated string
+                    rc = tag->ti_Data < (ULONG) ci->ci_Size &&
+                         memchr( (UBYTE *) ci->ci_Data + tag->ti_Data, 0,
+                                 ci->ci_Size - tag->ti_Data ) != NULL;
+                    tag->ti_Data += (ULONG) ci->ci_Data;
+                  }
                 }
               }
 
-              if( rc )
+              if( !rc )
+              {
+                Req( "%s:\nAUDM chunk contains an invalid string.",
+                     (ULONG) filename );
+              }
+              else
               {
                 // Link taglists
 
@@ -867,7 +829,16 @@ AddModeFile ( UBYTE *filename )
       }
       Close((BPTR) iff->iff_Stream);
     }
+    else
+    {
+      error = IoErr();
+    }
     FreeIFF(iff);
+  }
+
+  if(!rc)
+  {
+    SetIoErr(error);
   }
 
   return rc;

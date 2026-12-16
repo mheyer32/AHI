@@ -73,6 +73,10 @@ RecalcBuff ( Fixed freq, struct AHIPrivAudioCtrl *audioctrl )
   // Sanity check
   if(freq == 0) return 0;
 
+  // The buffers are made for the lowest frequency
+  if(freq < audioctrl->ac.ahiac_MinPlayerFreq)
+    freq = audioctrl->ac.ahiac_MinPlayerFreq;
+
   audioctrl->ac.ahiac_BuffSamples = (audioctrl->ac.ahiac_MixFreq << 8) /
                                     (freq >> 8);
 
@@ -196,7 +200,6 @@ CreateAudioCtrl(struct TagItem *tags)
 
     audioctrl->ahiac_MasterVolume=0x00010000;
     audioctrl->ahiac_SetMasterVolume=0x00010000;
-    audioctrl->ahiac_EchoMasterVolume=0x00010000;
 
     if(audioctrl->ahiac_AudioID == AHI_DEFAULT_ID)
       audioctrl->ahiac_AudioID = AHIBase->ahib_AudioMode;
@@ -221,6 +224,9 @@ CreateAudioCtrl(struct TagItem *tags)
     if(audioctrl->ac.ahiac_MaxPlayerFreq < 65536)
       audioctrl->ac.ahiac_MaxPlayerFreq <<= 16;
 
+    if(audioctrl->ac.ahiac_MinPlayerFreq > audioctrl->ac.ahiac_PlayerFreq)
+      audioctrl->ac.ahiac_MinPlayerFreq = audioctrl->ac.ahiac_PlayerFreq;
+
     if(audioctrl->ac.ahiac_AntiClickSamples == ~0UL)
       audioctrl->ac.ahiac_AntiClickSamples = 
           ( AHIBase->ahib_AntiClickTime * audioctrl->ac.ahiac_MixFreq ) >> 16;
@@ -241,8 +247,9 @@ CreateAudioCtrl(struct TagItem *tags)
         strcpy( audioctrl->ahiac_DriverName,
                 (char *) GetTagData( AHIDB_DriverBaseName, (ULONG) "DEVS:AHI", dbtags) );
 
-        strcpy( driver_name,
-                (char *) GetTagData( AHIDB_Driver, (ULONG) "", dbtags ) );
+        driver_name[0] = 0;
+        strncat( driver_name,
+                 (char *) GetTagData( AHIDB_Driver, (ULONG) "", dbtags ), 100 );
         strcat( driver_name, ".audio" );
 
         AddPart(audioctrl->ahiac_DriverName, driver_name, sizeof(audioctrl->ahiac_DriverName));
@@ -296,9 +303,11 @@ SamplerFunc( struct Hook*             hook,
              struct AHIPrivAudioCtrl* actrl,
              struct AHIRecordMessage* recmsg )
 {
-  if(actrl->ahiac_RecordFunc)
+  struct Hook *func = actrl->ahiac_RecordFunc;  // The program can take it away now
+
+  if(func)
   {
-    CallHookPkt(actrl->ahiac_RecordFunc, actrl, recmsg);
+    CallHookPkt(func, actrl, recmsg);
   }
 }
 
@@ -575,9 +584,14 @@ _AHI_AllocAudioA( struct TagItem* tags,
         audioctrl->ac.ahiac_BuffType=AHIST_S32S;
         break;
       case (AHIACF_STEREO | AHIACF_HIFI | AHIACF_MULTICHANNEL):
+#ifdef AHI_MIX_NO_32BIT_71
+        /* This build does not mix 7.1. */
+        goto error;
+#else
         audioctrl->ac.ahiac_Flags |= AHIACF_CLIPPING;
         audioctrl->ac.ahiac_BuffType=AHIST_L7_1;
         break;
+#endif
       default:
         Alert(AT_Recovery|AG_BadParm);
         goto error;
@@ -606,6 +620,8 @@ _AHI_AllocAudioA( struct TagItem* tags,
       size +=7;
       size &= ~7;  // byte align
 
+      audioctrl->ac.ahiac_MaxBuffSamples=audioctrl->ac.ahiac_BuffSamples;
+      audioctrl->ac.ahiac_BuffSize=size;
       audioctrl->ahiac_BuffSizeNow=size;
     }
 
@@ -642,6 +658,17 @@ _AHI_AllocAudioA( struct TagItem* tags,
     
     audioctrl->ac.ahiac_PostTimerFunc->h_Entry    = (HOOKFUNC) HookEntry;
     audioctrl->ac.ahiac_PostTimerFunc->h_SubEntry = (HOOKFUNC) PostTimerFunc;
+
+#if defined(__GNUC__) && defined(__mc68000__) && !defined(__AROS__)
+    /* A disabled CPU limit needs neither clock reads nor usage accounting. */
+    if( audioctrl->ahiac_MaxCPU == 0x100 )
+    {
+      audioctrl->ac.ahiac_PreTimer = (BOOL (*)(void)) NoTimer;
+      audioctrl->ac.ahiac_PostTimer = (void (*)(void)) (NoTimer + 1);
+      audioctrl->ac.ahiac_PreTimerFunc->h_Entry = (HOOKFUNC) NoTimer;
+      audioctrl->ac.ahiac_PostTimerFunc->h_Entry = (HOOKFUNC) (NoTimer + 1);
+    }
+#endif
     
     if( !InitMixroutine( audioctrl ) ) goto error;
   }
@@ -733,6 +760,9 @@ _AHI_FreeAudio( struct AHIPrivAudioCtrl* audioctrl,
 
   if(audioctrl)
   {
+    if(AHIBase->ahib_AudioCtrl == audioctrl)
+      AHIBase->ahib_AudioCtrl = NULL;
+
     if((AHIsubBase=audioctrl->ahiac_SubLib))
     {
 #ifdef __AMIGAOS4__
@@ -744,9 +774,15 @@ _AHI_FreeAudio( struct AHIPrivAudioCtrl* audioctrl,
 //KPrintF("Called AHIsub_Stop(play|record)\n");
         AHIsub_Stop(AHISF_PLAY|AHISF_RECORD,(struct AHIAudioCtrlDrv *)audioctrl);
 
-        for(i=audioctrl->ac.ahiac_Sounds-1;i>=0;i--)
+        /* Mixing setup may have failed before allocating the sound array.
+           Hardware mixers do not use that array and still need unloading. */
+        if( (audioctrl->ac.ahiac_Flags & AHIACF_NOMIXING)
+            || audioctrl->ahiac_SoundDatas != NULL )
         {
-          AHI_UnloadSound(i,(struct AHIAudioCtrl *)audioctrl);
+          for(i=audioctrl->ac.ahiac_Sounds-1;i>=0;i--)
+          {
+            AHI_UnloadSound(i,(struct AHIAudioCtrl *)audioctrl);
+          }
         }
       }
 //KPrintF("Called AHIsub_FreeAudio()\n");
@@ -832,7 +868,6 @@ _AHI_KillAudio( struct AHIBase* AHIBase )
   }
 
   AHI_FreeAudio(AHIBase->ahib_AudioCtrl);
-  AHIBase->ahib_AudioCtrl=NULL;
   return 0;
 }
 
@@ -972,7 +1007,9 @@ _AHI_ControlAudioA( struct AHIPrivAudioCtrl* audioctrl,
       update=TRUE;
       break;
     case AHIA_PlayerFunc:
-      audioctrl->ac.ahiac_PlayerFunc=(struct Hook *) tag->ti_Data;
+      // In one go: the driver may be calling it
+      audioctrl->ac.ahiac_PlayerFunc= tag->ti_Data
+          ? (struct Hook *) tag->ti_Data : (struct Hook *) &DefPlayerHook;
       update=TRUE;
       break;
     case AHIA_PlayerFreq:
@@ -1012,7 +1049,6 @@ _AHI_ControlAudioA( struct AHIPrivAudioCtrl* audioctrl,
         playflags &= ~AHISF_RECORD;
         stopflags |= AHISF_RECORD;
       }
-      update=FALSE;
       break;
     case AHIC_MixFreq_Query:
       *ptr=audioctrl->ac.ahiac_MixFreq;

@@ -1,0 +1,63 @@
+srcdir = @srcdir@
+top_srcdir = @top_srcdir@
+PREFIX = @prefix@
+DISTDIR = @DISTDIR@
+CC = @CC@
+CPPFLAGS = @CPPFLAGS@
+CFLAGS = @CFLAGS@
+SFDC = @SFDC@
+INSTALL = @INSTALL@
+INSTALL_PROGRAM = @INSTALL_PROGRAM@
+INSTALL_DATA = @INSTALL_DATA@
+
+VASM ?= vasmm68k_mot
+ASM_INCLUDES ?= $(shell $(CC) -print-file-name=../ndk-include)
+ASMFLAGS = -quiet -I. -I$(srcdir) -I$(top_srcdir)/Include/Asm -I$(ASM_INCLUDES)
+CPU_DEFINES := $(shell $(CC) $(CPPFLAGS) $(CFLAGS) -dM -E - </dev/null)
+ifneq ($(filter __mc68020__ __mc68030__ __mc68040__ __mc68060__,$(CPU_DEFINES)),)
+PAULA_CPU = 68020
+else
+PAULA_CPU = 68000
+endif
+
+.PHONY: all clean distclean maintainer-clean install bindist
+
+all: paula.audio paula.audio.000 PAULA
+
+paula.audio: $(srcdir)/paula_audio.a $(srcdir)/version.i lvo/ahi_sub_lib.i
+	$(VASM) $(ASMFLAGS) -m$(PAULA_CPU) -D__CPU=$(PAULA_CPU) -Fhunkexe -o $@ $<
+
+paula.audio.000: $(srcdir)/paula_audio.a $(srcdir)/version.i lvo/ahi_sub_lib.i
+	$(VASM) $(ASMFLAGS) -m68000 -D__CPU=68000 -Fhunkexe -o $@ $<
+
+lvo/ahi_sub_lib.i: $(top_srcdir)/Include/SFD/ahi_sub_lib.sfd
+	$(INSTALL) -d lvo
+	$(SFDC) --target=@host@ $< --output=$@ --mode=lvo
+
+PAULA: $(srcdir)/prefsfile.a
+	$(VASM) $(ASMFLAGS) -m68000 -Fbin -o $@ $<
+
+paula.audio paula.audio.000 PAULA: Makefile \
+	$(top_srcdir)/Include/Asm/devices/ahi.i \
+	$(top_srcdir)/Include/Asm/libraries/ahi_sub.i
+
+install: all
+	$(INSTALL) -d $(PREFIX)/Devs/AHI $(PREFIX)/Devs/AudioModes
+	$(INSTALL_PROGRAM) paula.audio $(PREFIX)/Devs/AHI/paula.audio
+	$(INSTALL_DATA) PAULA $(PREFIX)/Devs/AudioModes/PAULA
+
+bindist: all
+	$(INSTALL) -d $(DISTDIR)/User/Devs/AHI $(DISTDIR)/User/Devs/AudioModes
+	$(INSTALL_PROGRAM) paula.audio paula.audio.000 $(DISTDIR)/User/Devs/AHI
+	$(INSTALL_DATA) PAULA $(DISTDIR)/User/Devs/AudioModes/PAULA
+
+clean:
+	$(RM) paula.audio paula.audio.000 PAULA lvo/ahi_sub_lib.i
+
+distclean: clean
+	$(RM) Makefile
+
+maintainer-clean: distclean
+
+Makefile: $(srcdir)/Makefile.in ../../config.status
+	(cd ../.. && ./config.status)

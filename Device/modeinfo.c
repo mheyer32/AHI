@@ -22,6 +22,7 @@
 
 #include <exec/memory.h>
 #include <exec/alerts.h>
+#include <exec/execbase.h>
 #include <utility/utility.h>
 #include <utility/tagitem.h>
 #include <proto/exec.h>
@@ -423,7 +424,7 @@ _AHI_GetAudioAttrsA( ULONG                    id,
   struct AHI_AudioDatabase *audiodb;
   struct TagItem *dbtags,*tag1,*tag2,*tstate=tags;
   ULONG *ptr;
-  ULONG stringlen;
+  ULONG stringlen,arg;
   struct Library *AHIsubBase=NULL;
   struct AHIAudioCtrlDrv *audioctrl=NULL;
   BOOL rc=TRUE; // TRUE == _everything_ went well
@@ -486,15 +487,18 @@ _AHI_GetAudioAttrsA( ULONG                    id,
               stccpy((char *)tag1->ti_Data,(char *)AHIsub_GetAttr(tag1->ti_Tag,0,(ULONG)"",dbtags,audioctrl),stringlen);
               break;
 // Input & Output strings
+// (the drivers don't check the argument)
             case AHIDB_Input:
-              stccpy((char *)tag1->ti_Data,(char *)AHIsub_GetAttr(tag1->ti_Tag,
-                  GetTagData(AHIDB_InputArg,0,tags),
-                  (ULONG) GetahiString(msgDefault),dbtags,audioctrl),stringlen);
+              arg=GetTagData(AHIDB_InputArg,0,tags);
+              if(arg == 0 || arg < (ULONG) AHIsub_GetAttr(AHIDB_Inputs,0,0,dbtags,audioctrl))
+                stccpy((char *)tag1->ti_Data,(char *)AHIsub_GetAttr(tag1->ti_Tag,arg,
+                    (ULONG) GetahiString(msgDefault),dbtags,audioctrl),stringlen);
               break;
             case AHIDB_Output:
-              stccpy((char *)tag1->ti_Data,(char *)AHIsub_GetAttr(tag1->ti_Tag,
-                  GetTagData(AHIDB_OutputArg,0,tags),
-                  (ULONG) GetahiString(msgDefault),dbtags,audioctrl),stringlen);
+              arg=GetTagData(AHIDB_OutputArg,0,tags);
+              if(arg == 0 || arg < (ULONG) AHIsub_GetAttr(AHIDB_Outputs,0,1,dbtags,audioctrl))
+                stccpy((char *)tag1->ti_Data,(char *)AHIsub_GetAttr(tag1->ti_Tag,arg,
+                    (ULONG) GetahiString(msgDefault),dbtags,audioctrl),stringlen);
               break;
 // Other
             case AHIDB_Bits:
@@ -513,10 +517,16 @@ _AHI_GetAudioAttrsA( ULONG                    id,
               *ptr=AHIsub_GetAttr(tag1->ti_Tag,0,1,dbtags,audioctrl);
               break;
             case AHIDB_Frequency:
-              *ptr=AHIsub_GetAttr(tag1->ti_Tag,GetTagData(AHIDB_FrequencyArg,0,tags),0,dbtags,audioctrl);
+              arg=GetTagData(AHIDB_FrequencyArg,0,tags);
+              if(arg == 0 || arg < (ULONG) AHIsub_GetAttr(AHIDB_Frequencies,0,1,dbtags,audioctrl))
+                *ptr=AHIsub_GetAttr(tag1->ti_Tag,arg,0,dbtags,audioctrl);
               break;
             case AHIDB_Index:
               *ptr=AHIsub_GetAttr(tag1->ti_Tag,GetTagData(AHIDB_IndexArg,0,tags),0,dbtags,audioctrl);
+              // paula.audio can have fewer frequencies than it searches
+              arg=AHIsub_GetAttr(AHIDB_Frequencies,0,1,dbtags,audioctrl)-1;
+              if(*ptr > arg)
+                *ptr=arg;
               break;
             case AHIDB_MaxPlaySamples:
               *ptr=AHIsub_GetAttr(tag1->ti_Tag,0,audioctrl->ahiac_MaxBuffSamples,dbtags,audioctrl);
@@ -708,7 +718,6 @@ _AHI_BestAudioIDA( struct TagItem* tags,
     { AHIDB_Stereo,     TRUE },
     { AHIDB_MultiChannel, FALSE },
     { AHIDB_Panning,    TRUE },
-    { AHIDB_HiFi,       TRUE  },
     { AHIDB_Realtime,   TRUE  },
     // And we don't care about the rest...
     { TAG_DONE,         0     }
@@ -718,6 +727,13 @@ _AHI_BestAudioIDA( struct TagItem* tags,
   {
     // Give the user's preferred sound card extra points
     { AHIDB_AudioID,    AHIBase->ahib_AudioMode },
+#if defined(__mc68000__)
+    // A 68000 or 68010 cannot mix HiFi modes in real time; version 4
+    // preferred the other modes on every CPU.
+    { AHIDB_HiFi,       ( SysBase->AttnFlags & AFF_68020 ) != 0 },
+#else
+    { AHIDB_HiFi,       TRUE  },
+#endif
     { TAG_MORE,         (ULONG) &const_defdizzy }
   };
 

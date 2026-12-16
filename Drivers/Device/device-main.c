@@ -172,6 +172,7 @@ _AHIsub_Start( ULONG                   flags,
     
     Forbid();
 
+    SetSignal( 0, 1L << dd->mastersignal );  // From a slave that ended by itself
     dd->slavetask = CreateNewProc( proctags );
 
     if( dd->slavetask != NULL )
@@ -233,6 +234,8 @@ _AHIsub_Stop( ULONG                   flags,
 
   if( flags & AHISF_PLAY )
   {
+    Forbid();                                    // He may end by himself
+
     if( dd->slavetask != NULL )
     {
       if( dd->slavesignal != -1 )
@@ -243,6 +246,8 @@ _AHIsub_Stop( ULONG                   flags,
 
       Wait( 1L << dd->mastersignal );            // Wait for slave to die
     }
+
+    Permit();
 
     FreeVec( dd->mixbuffers[ 0 ] );
     FreeVec( dd->mixbuffers[ 1 ] );
@@ -322,7 +327,7 @@ _AHIsub_GetAttr( ULONG                   attribute,
       return (LONG) LibIDString;
 
     case AHIDB_Record:
-      return TRUE;
+      return FALSE;
 
     case AHIDB_Realtime:
       return TRUE;

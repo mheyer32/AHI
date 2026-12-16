@@ -78,8 +78,10 @@ Slave( struct ExecBase* SysBase )
       }
       else
       {
+        Forbid();  // AHIsub_Disable() has to wait
         CallHookPkt( AudioCtrl->ahiac_PlayerFunc, AudioCtrl, NULL );
         CallHookPkt( AudioCtrl->ahiac_MixerFunc, AudioCtrl, dd->mixbuffer );
+        Permit();
         
         // The mixing buffer is now filled with AudioCtrl->ahiac_BuffSamples
         // of sample frames (type AudioCtrl->ahiac_BuffType). Send them

@@ -67,6 +67,7 @@ long AllocAudio(int);
 void FreeAudio(void);
 long ParseArgs(struct HandlerData *, char *);
 long InitHData(struct HandlerData *);
+void FreeBuffers(struct HandlerData *);
 void FreeHData(struct HandlerData *);
 void returnpacket (struct DosPacket *);
 void Initialize (void);
@@ -233,7 +234,7 @@ int main(void)
         struct FileHandle *fh = BTOC (packet->dp_Arg1);
         unsigned char *base = BTOC (packet->dp_Arg3);
         unsigned int len = *base;
-        char buf[128];
+        char buf[128], *p;
         struct HandlerData *data;
         int unit = AHI_DEFAULT_UNIT;
 
@@ -243,22 +244,18 @@ int main(void)
           --len;
         ++base;
 
-        {
-          // Convert /'s to blanks
-
-          char *p = base;
-
-          while(*++p)
-            if(*p == '/')
-              *p = ' ';
-        }
-
         if (len >= sizeof (buf))
           len = sizeof (buf) - 1;
 
         strncpy (buf, base, len - 1);
         buf[len - 1] = '\n';
         buf[len] = 0;
+
+        // Convert /'s to blanks
+
+        for(p = buf; *p; p++)
+          if(*p == '/')
+            *p = ' ';
 
 #ifdef DEBUG
         kprintf("ACTION_FIND#?: %s\n", (char *) buf);
@@ -345,6 +342,7 @@ int main(void)
           if((data->buffer1 == NULL)
           || (data->buffer2 == NULL)
           || (data->readreq    == NULL)) {
+            FreeBuffers(data);
             packet->dp_Res1 = -1;
             packet->dp_Res2 = ERROR_NO_FREE_STORE;
             break;
@@ -419,6 +417,7 @@ int main(void)
               else {
                 packet->dp_Res2 = ERROR_READ_PROTECTED;
               }
+              FreeBuffers(data);        // The next read starts again
               break;
             }
 
@@ -519,6 +518,7 @@ int main(void)
           data->buffer2 = AllocVec(data->buffersize, MEMF_PUBLIC);
 
           if((data->buffer1 == NULL) || (data->buffer2 == NULL)) {
+            FreeBuffers(data);
             packet->dp_Res1 = -1;
             packet->dp_Res2 = ERROR_NO_FREE_STORE;
             break;
@@ -530,8 +530,13 @@ int main(void)
 
         }
 
+        filled = packet->dp_Arg3 - length;      // The header is taken, too
         length = min(data->totallength, length);
-        filled = min(data->totallength, packet->dp_Arg3);
+        filled += length;
+
+        // So is what follows the sound in an AIFF/AIFC file
+        if((data->args.length == &data->totallength) && !data->args.seconds)
+          filled = packet->dp_Arg3;
 
         while(length > 0) {
           LONG thislength;
@@ -579,13 +584,10 @@ int main(void)
         // Finish any playing requests
 
         if(data->writing) {
-          PlayAndSwap(data, data->offset);
+          PlayAndSwap(data, data->offset);      // Waits for writereq2
 
           if(data->writereq1) {
             WaitIO((struct IORequest *) data->writereq1);
-          }
-          if(data->writereq2) {
-            WaitIO((struct IORequest *) data->writereq2);
           }
         }
 
@@ -645,6 +647,16 @@ int main(void)
 LONG PlayAndSwap(struct HandlerData *data, LONG length) {
   void *temp;
 
+  if(data->writereq2 == NULL) {
+    data->writereq2 = AllocVec(sizeof (struct AHIRequest), MEMF_PUBLIC);
+
+    if(data->writereq2 == NULL) {
+      return ERROR_NO_FREE_STORE;
+    }
+
+    CopyMem(AHIio, data->writereq2, sizeof (struct AHIRequest));
+  }
+
   temp          = data->buffer1;
   data->buffer1 = data->buffer2;
   data->buffer2 = temp;
@@ -652,17 +664,6 @@ LONG PlayAndSwap(struct HandlerData *data, LONG length) {
   temp            = data->writereq1;
   data->writereq1 = data->writereq2;
   data->writereq2 = temp;
-
-
-  if(data->writereq1 == NULL) {
-    data->writereq1 = AllocVec(sizeof (struct AHIRequest), MEMF_PUBLIC);
-
-    if(data->writereq1 == NULL) {
-      return ERROR_NO_FREE_STORE;
-    }
-
-    CopyMem(AHIio, data->writereq1, sizeof (struct AHIRequest));
-  }
 
   data->offset = 0;
 
@@ -777,13 +778,13 @@ void ulong2extended (ULONG in, extended *ex)
 
 void FillAIFFheader(struct HandlerData *data) {
 
-  AIFFHeader.FORMsize = data->totallength - 8;
+  AIFFHeader.FORMsize = sizeof(AIFFHeader) + data->totallength - 8;
   AIFFHeader.COMMchunk.numChannels = data->channels;
   AIFFHeader.COMMchunk.numSampleFrames = 
       data->totallength / AHI_SampleFrameSize(data->type);
   AIFFHeader.COMMchunk.sampleSize = data->bits;
   ulong2extended(data->freq, &AIFFHeader.COMMchunk.sampleRate);
-  AIFFHeader.SSNDsize = sizeof(SampledSoundHeader) + data->totallength - sizeof(AIFFHeader);
+  AIFFHeader.SSNDsize = sizeof(SampledSoundHeader) + data->totallength;
 }
 
 
@@ -793,13 +794,13 @@ void FillAIFFheader(struct HandlerData *data) {
 
 void FillAIFCheader(struct HandlerData *data) {
 
-  AIFCHeader.FORMsize = data->totallength - 8;
+  AIFCHeader.FORMsize = sizeof(AIFCHeader) + data->totallength - 8;
   AIFCHeader.COMMchunk.numChannels = data->channels;
   AIFCHeader.COMMchunk.numSampleFrames = 
       data->totallength / AHI_SampleFrameSize(data->type);
   AIFCHeader.COMMchunk.sampleSize = data->bits;
   ulong2extended(data->freq, &AIFCHeader.COMMchunk.sampleRate);
-  AIFCHeader.SSNDsize = sizeof(SampledSoundHeader) + data->totallength - sizeof(AIFFHeader);
+  AIFCHeader.SSNDsize = sizeof(SampledSoundHeader) + data->totallength;
 }
 
 
@@ -813,7 +814,7 @@ LONG ReadCOMMchunk(struct HandlerData *data, UBYTE *buffer, LONG length) {
   ExtCommonChunk *common;
 
   while(len > 0) {
-    if(((ULONG *) src)[0] == ID_COMM) {
+    if(((ULONG *) src)[0] == ID_COMM && len > 10) {     // All of it is here
       common = (ExtCommonChunk *) (src + 4);
       data->channels    = common->numChannels;
       data->bits        = common->sampleSize;
@@ -963,9 +964,11 @@ long ParseArgs(struct HandlerData *data, char *initstring) {
 #define Sstereoflag    2
 
 long InitHData(struct HandlerData *data) {
-  ULONG bits = 8, channels = 1, freq = 8000;
-  LONG  volume = 100, position = 0, priority = 0, 
-        length = MAXINT, buffersize = 32768;
+  // data->args points to these. There must be room for a header in front of
+  // the longest sound.
+  static ULONG bits = 8, channels = 1, freq = 8000;
+  static LONG  volume = 100, position = 0, priority = 0,
+               length = MAXINT - sizeof(struct AIFCHeader), buffersize = 32768;
   long rc = 0;
 
   data->initialized = TRUE;
@@ -1005,9 +1008,10 @@ long InitHData(struct HandlerData *data) {
     goto quit;
   }
 
-  // Mono or stereo
+  // Mono or stereo, and a sound at 0 Hz never ends
 
-  if((*data->args.channels > 2) || (*data->args.channels < 1)) {
+  if((*data->args.channels > 2) || (*data->args.channels < 1)
+  || (*data->args.freq == 0)) {
     rc = ERROR_OBJECT_WRONG_TYPE;
     goto quit;
   }
@@ -1047,6 +1051,9 @@ long InitHData(struct HandlerData *data) {
 
   data->buffersize = *data->args.buffersize;
 
+  if(data->buffersize < 8)
+    data->buffersize = 8;       // At least one sample frame
+
 quit:
   return rc;
 }
@@ -1059,6 +1066,23 @@ quit:
 
 
 
+
+
+/******************************************************************************
+**** FreeBuffers **************************************************************
+******************************************************************************/
+
+/*
+ *   Deallocate what the first read or write allocates
+ */
+
+void FreeBuffers(struct HandlerData *data) {
+  FreeVec(data->buffer1);
+  FreeVec(data->buffer2);
+  FreeVec(data->readreq);
+  data->buffer1 = data->buffer2 = NULL;
+  data->readreq = NULL;
+}
 
 
 /******************************************************************************
@@ -1076,9 +1100,7 @@ void FreeHData(struct HandlerData *data) {
     if(data->rdargs)
       FreeDosObject(DOS_RDARGS, data->rdargs);
 
-    FreeVec(data->buffer1);
-    FreeVec(data->buffer2);
-    FreeVec(data->readreq);
+    FreeBuffers(data);
     FreeVec(data->writereq1);
     FreeVec(data->writereq2);
     FreeVec(data);

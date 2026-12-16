@@ -1,9 +1,19 @@
 *** ScR ***
 
+* $Id: paula_audio.a,v 4.32 2018/10/27 13:19:11 martin Exp $
+
 *** NOTES ***
 
 *  The sampler routines are just for fun. Since interrupts must not be disabled,
 * there are lots of clicks.
+
+* Revised 27-Oct-2018 by Henryk Richter (4.32)
+* - corrected uncalibrated defaults
+* - rewrote 14 Bit table construction to get rid of unnecessary quantization noise
+* Revised 29-Oct-2018 (4.33)
+* - stereo calibration support
+*   limitation: in 14 Bit mono mode, the left channel calibration applies for both
+*               sides
 
 ;------------
 
@@ -307,7 +317,8 @@ AHIDB_PaulaDMA		EQU	AHIDB_UserBase+2	* Boolean
 	APTR	p_ReplyTask
 
 	ULONG	p_MinBufferLength		;Minimum length of chipmem playbuffer
-	APTR	p_CalibrationTable		;Pointer to 14 bit conversion tables
+	APTR	p_CalibrationTable		;Pointer to 14 bit conversion table for left channel
+	APTR	p_CalibrationTableR		;Pointer to 14 bit conversion table for right channel
 
 	APTR	p_DMAbuffer			;Chipmem play buffer
 	ULONG	p_DoubleBufferOffset		;Buffer flag
@@ -390,7 +401,9 @@ AHIDB_PaulaDMA		EQU	AHIDB_UserBase+2	* Boolean
 	APTR	p_Sounds
 	STRUCT	p_Channels,channel_SIZEOF*4	;DMA playback channel info
 
-	STRUCT	p_CalibrationArray,256		;14 bit calibration prefs
+	STRUCT	p_CalibrationArray,512		;14 bit calibration prefs
+						;first 256 Bytes  = original C. Buchner
+						;second 256 Bytes = revised Calibration
 
 	LABEL	paula_SIZEOF
 
@@ -653,7 +666,10 @@ GetVarInt:
 	clr.l	-(sp)
 	move.l	sp,d2
 	call	StrToLong
-	move.l	(sp)+,d5
+	move.l	(sp)+,d1
+	tst.l	d0				;-1 (V39) or 0: not a number
+	ble.b	.gotvar
+	move.l	d1,d5
 .gotvar
 	addq.l	#8,sp
 
@@ -822,6 +838,10 @@ AHIsub_AllocAudio:
 	beq	.error_nopaula
 	move.l	d0,a3
 
+* Save the filter state, AHIsub_FreeAudio() restores it after an error, too
+	btst	#1,$bfe001
+	seq	p_Filter(a3)
+
 * Initialize some fields...
 	st	p_TimerDev(a3)
 	st	p_audiodev(a3)
@@ -898,38 +918,84 @@ AHIsub_AllocAudio:
 	move.l	d0,d1
 	lea	p_CalibrationArray(a3),a0
 	move.l	a0,d2
-	move.l	#256,d3
+	move.l	#512,d3
 	call	Read
-	cmp.l	d0,d3
-	beq	.tableloaded
+	cmp.l	d0,d3	; 512 bytes read ?
+	beq.s	.stereotableloaded
+
+	lsr.l	#1,d3	; 256
+	cmp.l	d0,d3	; 256 bytes read ?
+	beq.s	.monotableloaded
+	
 .nocalib
 ; Fill defaults
 	lea	p_CalibrationArray(a3),a0
 	move.w	#254-1,d0
 .initcalib
-	move.b	#$55,(a0)+
+	move.b	#$40,(a0)+	;$55 was a default I didn`t like
 	dbf	d0,.initcalib
 	move.b	#$7f,(a0)+
-.tableloaded
+
+.monotableloaded
+	lea	p_CalibrationArray+256(a3),a0
+	move.w	#254-1,d0
+.clearstereo
+	clr.b	(a0)+		;difference between left and right calibration
+	dbf	d0,.clearstereo
+	
+.stereotableloaded
+
+	;note: D3 kept as 256 or 512 until a couple of lines below
+
+	lea	p_CalibrationArray(a3),a0
+	lea	p_CalibrationArray+256(a3),a1
+	bsr	ConvertCalibration	;convert joint stereo to left,right
+
 	move.l	d4,d1
-	beq.b	.nofile
+	beq.b	.nofile			;does this ever happen ?
 	call	Close
 .nofile
+
 	move.l	pb_SysLib(a5),a6
 	move.l	#65536*2,d0
 	move.l	#MEMF_PUBLIC,d1
 	call	AllocVec
 	move.l	d0,p_CalibrationTable(a3)
 	beq.b	.notable
+
 	move.l	d0,a0			;table
 	lea	p_CalibrationArray(a3),a1
 	bsr.w	_CreateTable
+
+	cmp.l	#512,d3
+	beq.s	.allocstereocalib
+.keepmonocalib
+	move.l	p_CalibrationTable(a3),p_CalibrationTableR(a3)
+	bra.s	.endtable
+.allocstereocalib
+	;right side calibration
+	move.l	pb_SysLib(a5),a6
+	move.l	#65536*2,d0
+	move.l	#MEMF_PUBLIC,d1
+	call	AllocVec
+	move.l	d0,p_CalibrationTableR(a3)
+	beq.s	.keepmonocalib
+
+	move.l	d0,a0			;table
+	lea	p_CalibrationArray+256(a3),a1
+	bsr.w	_CreateTable
+.endtable
+
 .notable
 
 * Get the minimum chip buffer size
 	moveq	#0,d0				;Default
 	lea	bufferVar(pc),a0
 	bsr	GetVarInt
+	cmp.l	#65535,d0			;AUDxLEN is at most 128 KB
+	bls.b	.bufferok
+	moveq	#0,d0
+.bufferok
 	move.l	d0,p_MinBufferLength(a3)
 
 * Check if we should swap left & right channels
@@ -1119,10 +1185,6 @@ AHIsub_AllocAudio:
 	move.l	d0,ahiac_MixFreq(a2)		;store actual freq
 .skipfrequpdate
 
-* Save the filter state
-	btst	#1,$bfe001
-	seq	p_Filter(a3)
-
 * Check the AHIpaulaFilterFreq variable.
 * If the mixing frequency is higher than this one, set disable the filter,
 * else enable it.
@@ -1188,10 +1250,6 @@ AHIsub_AllocAudio:
 	move.w	#INTF_AUD0,p_Channels+channel_SIZEOF*1+ch_IntMask(a3)
 	move.w	#INTF_AUD2,p_Channels+channel_SIZEOF*2+ch_IntMask(a3)
 	move.w	#INTF_AUD3,p_Channels+channel_SIZEOF*3+ch_IntMask(a3)
-	move.w	#0,p_Channels+channel_SIZEOF*0+ch_Stereo(a3)
-	move.w	#1,p_Channels+channel_SIZEOF*1+ch_Stereo(a3)
-	move.w	#1,p_Channels+channel_SIZEOF*2+ch_Stereo(a3)
-	move.w	#0,p_Channels+channel_SIZEOF*3+ch_Stereo(a3)
 	bra	.storedbase
 .swapchannels
 	move.l	#custom+AUD0,p_Channels+channel_SIZEOF*0+ch_RegBase(a3)
@@ -1206,12 +1264,9 @@ AHIsub_AllocAudio:
 	move.w	#INTF_AUD1,p_Channels+channel_SIZEOF*1+ch_IntMask(a3)
 	move.w	#INTF_AUD3,p_Channels+channel_SIZEOF*2+ch_IntMask(a3)
 	move.w	#INTF_AUD2,p_Channels+channel_SIZEOF*3+ch_IntMask(a3)
-	move.w	#1,p_Channels+channel_SIZEOF*0+ch_Stereo(a3)
-	move.w	#0,p_Channels+channel_SIZEOF*1+ch_Stereo(a3)
-	move.w	#0,p_Channels+channel_SIZEOF*2+ch_Stereo(a3)
-	move.w	#1,p_Channels+channel_SIZEOF*3+ch_Stereo(a3)
 .storedbase
-
+	move.w	#1,p_Channels+channel_SIZEOF*1+ch_Stereo(a3)	;0 and 2 are on the left
+	move.w	#1,p_Channels+channel_SIZEOF*3+ch_Stereo(a3)
 
 	moveq	#0,d0
 	bra	.exit
@@ -1248,6 +1303,66 @@ AHIsub_AllocAudio:
 	dc.l	0,0,0		;cah_CardRemoved, cah_CardInserted, cah_CardStatus
 	dc.b	(CARDF_RESETREMOVE|CARDF_IFAVAILABLE)
 	even
+
+
+;--------------------------------------------------------------------
+;- Convert 14 Bit Paula calibration from joint stereo to separated --
+;- left,right stereo                                               --
+;-                                                                 --
+;- input: A0 = sum array  (first 256 Bytes in calibration file)    --
+;-        A1 = diff array (2nd 256 Bytes in calibration file)      --
+;- output: in-place operation, 256 bytes at A0 and A1 each modified--
+;- trash: D0,D1                                                    --
+;--------------------------------------------------------------------
+ConvertCalibration:
+	movem.l	d2-d3/a0-a1,-(sp)
+
+	; array contents for each of the 256 bytes
+	; (a0) - (l+r)>>1
+	; (a1) - (l-r)<<1 | (l+r)&1
+
+	move.w	#256-1,d3
+.loop:
+	move.b	(a0),d0		;(l+r)>>1
+	moveq	#1,d2
+
+	move.b	(a1),d1		;(l-r)<<1 | (l+r)&1
+	ext.w	d0
+
+	add.w	d0,d0		;(l+r) & $fffe
+	ext.w	d1		;signed.w (l-r)<<1 |(l+r)&1
+
+	and.w	d1,d2		;(l+r) & 1
+	asr.w	#1,d1		;l-r
+
+	or.w	d2,d0		;l+r
+
+	move.w	d0,d2		;l+r
+	add.w	d1,d0		;l+r+l-r = 2l
+
+	sub.w	d1,d2		;l+r-(l-r) = l+r-l+r = 2r
+	asr.w	#1,d0		;l
+
+	asr.w	#1,d2		;r
+	move.b	d0,(a0)+	;store l
+
+	move.b	d2,(a1)+	;store r
+
+	dbf	d3,.loop
+
+	movem.l	(sp)+,d2-d3/a0-a1
+
+	;
+	; array contents after the operation:
+	; (a0) - 256 calibration steps for left channels  (1+4)
+	; (a1) - 256 calibration steps for right channelx (2+3)
+	;
+	; both arrays are compatible to C. Buchner's reference
+	; implementation, just set up two 16->14 Bit tables for
+	; left and right channel
+	;
+	rts
+
 
 ;in:
 * d0	MixFreq
@@ -1504,7 +1619,32 @@ FREQUENCIES		EQU	(*-freqlist)>>2
 
 * _CreateTable directly stolen from Christian Buchner's CyberSound
 * audio sub system (with permission).
+*
+* H.Richter: Revised and corrected code (27-Oct-2018)
+* - table was wrong below the zero point: instead of implementing
+*   a midthread quantizer, -1 at 16 Bit directly mapped to an approximated
+*   -1 in 14 Bit (approximated in the sense that HI=-1, LOW=0x5f or something
+*   from manual calibration)
+*   This amplified the quantization error by a factor of 4 (12dB).
+*
+* - Also, due to the fact that the old routine was using only positive offsets
+*   for the low volume channel of the 14 Bit stack, negative values were 
+*   approximated by an amplitude jump of the high volume channel plus correction
+*   offset. Problem is: this brings adverse additional noise with Paula`s comb
+*   filter DAC output towards a not too well suited analog reconstruction filter.
+*   In English: When approximating a small negative offset from HI-1 plus LO=x,
+*   then Paula will output a negative 3.5 MHz pulse for HI, followed by the 
+*   correction LO value across a larger time (57 kHz PWM). The filter will
+*   attenuate the pulse but it`s still audible.
+* - As a consequence, the revised code will use negative LO channel offsets.
+*   This leaves the sensitive range around zero almost entirely to the LO channel.
+* - Downside: For best possible quality, you need a new Calibration tool and perform
+*   small adjustments (typically +-1) to an existing calibration setup.
+*   Semantics of the calibration file are unchanged, though.
+* - Routine emits less code size now.
+*
 
+*
 * _CreateTable **************************************************************
 
 		; Parameters
@@ -1521,10 +1661,11 @@ FREQUENCIES		EQU	(*-freqlist)>>2
 		; where d0.w is signed word sample data
 		; and the upper word of d0.l is *cleared!*
 
-
-_CreateTable	movem.l	a2/d2-d6,-(sp)
+_CreateTable	movem.l	a2/d2-d7,-(sp)
 
 		lea	128(a1),a2
+		moveq	#1,d7			; 1
+		ror.w	#1,d7			; 32768 (shorter than move.l)
 
 		move.l	a2,a1			; count the number of steps
 		moveq	#128-1,d0		; in the positive range
@@ -1534,13 +1675,15 @@ _CreateTable	movem.l	a2/d2-d6,-(sp)
 		ext.l	d1
 		add.l	d1,d5
 		dbra	d0,.countpositive	; d5=number of steps
-		move.l	#32768,d6		; reset stretch counter
+		move.l	d7,d6			; reset stretch counter (32768)
 
 		move.l	a2,a1			; middle value in calibdata
-		move.w	#32768-1,d0		; number of positive values -1
+		;moveq	#-1,d0			; see dbf above
+		add.w	d7,d0			; 32767 = number of positive values -1
 		moveq	#0,d1			; HI value
 		moveq	#0,d2			; LO value
 		moveq	#0,d3			; counter
+		sub.l	d5,d6		;first: avoid a too large dead zone (actually, 2x sub.l would be most accurate)
 .fetchnext2	move.b	(a1)+,d4		; add calibtable to counter
 		ext.w	d4
 		add.w	d4,d3
@@ -1553,45 +1696,49 @@ _CreateTable	movem.l	a2/d2-d6,-(sp)
 		move.b	d2,(a0)+
 		sub.l	d5,d6			; stretch the table
 		bpl.s	.repeat2		; to 32768 entries
-		add.l	#32768,d6
+		add.l	d7,d6			; +32768
 		addq.w	#1,d2			; increment LO value
 		subq.w	#1,d3			; decrement counter
 .repeat2	dbra	d0,.outerloop2
 
 		move.l	a2,a1			; count the number of steps
 		moveq	#128-1,d0		; in the negative range
-		moveq	#0,d5
+		moveq	#0,d5			; more steps than there are would read below the array
 .countnegative	move.b	-(a1),d1
 		ext.w	d1
 		ext.l	d1
 		add.l	d1,d5
 		dbra	d0,.countnegative	; d5=number of steps
-		move.l	#32768,d6		; reset stretch counter
+		move.l	d7,d6			; reset stretch counter (32768)
 
-		add.l	#2*32768,a0		; place at the end of the table
+		add.l	d7,a0			; 
+		add.l	d7,a0			; +2*32768 = end of table
 		move.l	a2,a1			; middle value in calibdata
-		move.w	#32768-1,d0		; number of negative values -1
-		moveq	#-1,d1			; HI value
-		moveq	#-1,d2			; LO value
+		;moveq	#-1,d0			; (see dbf above)
+		add.w	d7,d0			; number of negative values -1 (32767)
+
+		moveq	#0,d1			; HI value
+		moveq	#0,d2			; LO value
 		moveq	#0,d3			; counter
+		sub.l	d5,d6		;first: avoid a too large dead zone (actually, 2x sub.l would be most accurate)
 .fetchnext1	move.b	-(a1),d4		; add calibtable to counter
 		ext.w	d4
 		add.w	d4,d3
-		add.w	d4,d2			; maximize LO value
 .outerloop1	tst.w	d3
 		bgt.s	.positive1
 .negative1	subq.w	#1,d1
+		add.w	d4,d2
 		bra.s	.fetchnext1
 .positive1	move.b	d2,-(a0)		; store LO and HI value
 		move.b	d1,-(a0)
 		sub.l	d5,d6			; stretch the table
 		bpl.s	.repeat1		; to 32768 entries
-		add.l	#32768,d6
+		add.l	d7,d6			; +32768
 		subq.w	#1,d2			; decrement lo value
 		subq.w	#1,d3			; decrement counter
-.repeat1	dbra	d0,.outerloop1
+.repeat1	dbf	d0,.outerloop1
 
-		movem.l	(sp)+,a2/d2-d6
+		movem.l	(sp)+,a2/d2-d7
 		rts
 
 
@@ -1646,6 +1793,15 @@ AHIsub_FreeAudio:
 	beq.b	.notable
 	move.l	d0,a1
 	call	FreeVec
+
+	move.l	p_CalibrationTableR(a3),d0
+	beq.s	.notable
+	cmp.l	p_CalibrationTable(a3),d0	;same pointer = mono table, don`t double free
+	beq.s	.notable
+	clr.l	p_CalibrationTableR(a3)
+	move.l	d0,a1
+	call	FreeVec
+
 .notable
 
 	tst.b	p_Filter(a3)
@@ -1770,6 +1926,10 @@ AHIsub_Disable:
 	move.l	ahiac_DriverData(a2),a3
 	move.l	p_PaulaBase(a3),a6
 	move.l	pb_SysLib(a6),a6
+	cmp.w	#128,p_MixTaskPri(a3)
+	beq.b	.softint
+	call	Forbid			; The mixer is a task
+.softint
 	call	Disable
 	move.w	#INTF_AUDIO,custom+INTENA  ; Turn off ALL audio interrupts
 	addq.w	#1,p_DisableCount(a3)
@@ -1825,6 +1985,10 @@ AHIsub_Enable:
 .exit
 ;	PRINTF	0,"Count: %d",p_DisableCount(a3)
 	call	Enable
+	cmp.w	#128,p_MixTaskPri(a3)
+	beq.b	.softint
+	call	Permit
+.softint
 	popm	a3/a6
 	rts
 
@@ -2198,12 +2362,15 @@ AHIsub_Start:
 	tst.b	p_Parallel(a3)			;Parrallel port allocated?
 	beq	.error_unknown
 
+	tst.l	p_SerBitsUser(a3)		;Still ours from the last start?
+	beq	.gotserbits
 	move.l	pb_MiscResource(a5),a6
 	move.l	#MR_SERIALBITS,d0	; allocate serial port control lines
 	lea	IDString(pc),a1
 	jsr	MR_ALLOCMISCRESOURCE(a6)
 	move.l	d0,p_SerBitsUser(a3)
 	bne	.error_unknown
+.gotserbits
 
 	lea	p_RecIntData(a3),a1
 	move.l	a1,IS_DATA+p_RecInt(a3)
@@ -2626,11 +2793,8 @@ AHIsub_Stop:
 	bra	.playchecked
 .no_dma
 
-	move.w	#DMAF_AUDIO,DMACON(a4)		;disable audio DMA
-
 	and.w	#~INTF_AUD0,p_IRQMask(a3)
 	move.w	#INTF_AUD0,INTENA(a4)
-	move.w	#INTF_AUD0,INTREQ(a4)		;Clear any waiting interrupts
 	move.l	#Interrupt_Dummy,IS_CODE+p_PlayInt(a3)
 	lea	p_PlayInt(a3),a1
 	moveq	#INTB_AUD0,d0
@@ -2656,7 +2820,11 @@ AHIsub_Stop:
 	call	Signal
 	move.l	#SIGF_SINGLE,d0
 	call	Wait				;Wait until child is dead
+	clr.l	p_MixTask(a3)			;AHI_FreeAudio() stops again
 .nomixtask
+
+	move.w	#DMAF_AUDIO,DMACON(a4)		;disable audio DMA, the mixer can't enable it any more
+	move.w	#INTF_AUD0,INTREQ(a4)		;Clear any waiting interrupts
 
 	move.l	p_DMAbuffer(a3),d0
 	beq.b	.nodmamem
@@ -2680,7 +2848,8 @@ AHIsub_Stop:
 **
 *** AHISB_RECORD
 **
-	btst	#PB_14BIT,p_Flags(a3)		;Sanity check...
+	move.b	p_Flags(a3),d0			;Sanity check...
+	and.b	#PF_14BIT|PF_DMA,d0
 	bne	.dontrecord
 
 	and.w	#~INTF_AUD3,p_IRQMask(a3)
@@ -2853,7 +3022,7 @@ AHIsub_GetAttr:
 	popm	d0-d1
 
 	and.l	#~(AHI_TagBaseR),d0
-	cmp.l	#AHIDB_Data & ~(AHI_TagBaseR),d0
+	cmp.l	#(AHIDB_Data&~(AHI_TagBaseR)),d0
 	bhi	.default
 	sub.w	#100,d0
 	lsl.w	#1,d0
@@ -3290,10 +3459,12 @@ MixTask:
 	beq	.loop
 
 	pushm	a3/a5-a6
+	call	Forbid				;AHIsub_Disable() has to wait
 	move.l	p_PlaySoftInt+IS_CODE(a3),a5
 	move.l	p_PlaySoftInt+IS_DATA(a3),a1
 	jsr	(a5)
 	popm	a3/a5-a6
+	call	Permit
 
 	bra	.loop
 
@@ -4256,6 +4427,8 @@ SoftInt_14CbitS:
 	move.l	d4,a4				;get buffer ptr
 	move.l	d5,a5				;get buffer ptr
 	push	a6
+	push	a2
+	move.l	p_CalibrationTableR(a6),a2	;always valid when regular table is valid
 	move.l	p_CalibrationTable(a6),a6
 	moveq	#0,d3
 .loop
@@ -4319,12 +4492,12 @@ SoftInt_14CbitS:
 ; Right
  IFGE	__CPU-68020
 	move.w	2(a1),d3
-	move.w	(a6,d3.l*2),d3
+	move.w	(a2,d3.l*2),d3
  ELSE
 	moveq	#0,d3
 	move.w	2(a1),d3
  	add.w	d3,d3
- 	move.w	(a6,d3.l),d3
+ 	move.w	(a2,d3.l),d3
  ENDC
 	move.b	d3,d1
 	lsl.l	#8,d1				;xxxxAAxx
@@ -4332,12 +4505,12 @@ SoftInt_14CbitS:
 	lsl.l	#8,d2				;xxaaxxxx
  IFGE	__CPU-68020
 	move.w	6(a1),d3
-	move.w	(a6,d3.l*2),d3
+	move.w	(a2,d3.l*2),d3
  ELSE
 	moveq	#0,d3
 	move.w	6(a1),d3
  	add.w	d3,d3
- 	move.w	(a6,d3.l),d3
+ 	move.w	(a2,d3.l),d3
  ENDC
 	move.b	d3,d1
 	lsl.l	#8,d1				;xxAABBxx
@@ -4345,12 +4518,12 @@ SoftInt_14CbitS:
 	lsl.l	#8,d2				;aabbxxxx
  IFGE	__CPU-68020
 	move.w	10(a1),d3
-	move.w	(a6,d3.l*2),d3
+	move.w	(a2,d3.l*2),d3
  ELSE
 	moveq	#0,d3
 	move.w	10(a1),d3
  	add.w	d3,d3
- 	move.w	(a6,d3.l),d3
+ 	move.w	(a2,d3.l),d3
  ENDC
 	move.b	d3,d1
 	lsl.l	#8,d1				;AABBCCxx
@@ -4358,12 +4531,12 @@ SoftInt_14CbitS:
 
  IFGE	__CPU-68020
 	move.w	14(a1),d3
-	move.w	(a6,d3.l*2),d3
+	move.w	(a2,d3.l*2),d3
  ELSE
 	moveq	#0,d3
 	move.w	14(a1),d3
  	add.w	d3,d3
- 	move.w	(a6,d3.l),d3
+ 	move.w	(a2,d3.l),d3
  ENDC
 	move.b	d3,d1				;AABBCCDD
 	lsr.w	#8,d3
@@ -4374,6 +4547,8 @@ SoftInt_14CbitS:
 	move.l	d2,(a0)+
 
 	dbf	d0,.loop
+
+	pop	a2
 	pop	a6
 	move.l	a0,d2				;save buffer ptr
 	move.l	a3,d3				;save buffer ptr
@@ -4401,7 +4576,10 @@ SoftInt_14CbitSH:
 	move.l	d4,a4				;get buffer ptr
 	move.l	d5,a5				;get buffer ptr
 	push	a6
+	push	a2
+	move.l	p_CalibrationTableR(a6),a2
 	move.l	p_CalibrationTable(a6),a6
+	
 	moveq	#0,d3
 .loop
 
@@ -4464,12 +4642,12 @@ SoftInt_14CbitSH:
 ; Right
  IFGE	__CPU-68020
 	move.w	4(a1),d3
-	move.w	(a6,d3.l*2),d3
+	move.w	(a2,d3.l*2),d3
  ELSE
 	moveq	#0,d3
 	move.w	4(a1),d3
  	add.w	d3,d3
- 	move.w	(a6,d3.l),d3
+ 	move.w	(a2,d3.l),d3
  ENDC
 	move.b	d3,d1
 	lsl.l	#8,d1				;xxxxAAxx
@@ -4477,12 +4655,12 @@ SoftInt_14CbitSH:
 	lsl.l	#8,d2				;xxaaxxxx
  IFGE	__CPU-68020
 	move.w	12(a1),d3
-	move.w	(a6,d3.l*2),d3
+	move.w	(a2,d3.l*2),d3
  ELSE
 	moveq	#0,d3
 	move.w	12(a1),d3
  	add.w	d3,d3
- 	move.w	(a6,d3.l),d3
+ 	move.w	(a2,d3.l),d3
  ENDC
 	move.b	d3,d1
 	lsl.l	#8,d1				;xxAABBxx
@@ -4490,12 +4668,12 @@ SoftInt_14CbitSH:
 	lsl.l	#8,d2				;aabbxxxx
  IFGE	__CPU-68020
 	move.w	20(a1),d3
-	move.w	(a6,d3.l*2),d3
+	move.w	(a2,d3.l*2),d3
  ELSE
 	moveq	#0,d3
 	move.w	20(a1),d3
  	add.w	d3,d3
- 	move.w	(a6,d3.l),d3
+ 	move.w	(a2,d3.l),d3
  ENDC
 	move.b	d3,d1
 	lsl.l	#8,d1				;AABBCCxx
@@ -4503,12 +4681,12 @@ SoftInt_14CbitSH:
 
  IFGE	__CPU-68020
 	move.w	28(a1),d3
-	move.w	(a6,d3.l*2),d3
+	move.w	(a2,d3.l*2),d3
  ELSE
 	moveq	#0,d3
 	move.w	28(a1),d3
  	add.w	d3,d3
- 	move.w	(a6,d3.l),d3
+ 	move.w	(a2,d3.l),d3
  ENDC
 	move.b	d3,d1				;AABBCCDD
 	lsr.w	#8,d3
@@ -4519,6 +4697,8 @@ SoftInt_14CbitSH:
 	move.l	d2,(a0)+
 
 	dbf	d0,.loop
+	
+	pop	a2
 	pop	a6
 	move.l	a0,d2				;save buffer ptr
 	move.l	a3,d3				;save buffer ptr
@@ -4989,6 +5169,7 @@ AHIsub_SetSound:
 	lea	p_Channels(a3),a0
 	add.l	d0,a0
 
+	move.l	p_Sounds(a3),a1
 	cmp.w	#AHI_NOSOUND,d1
 	bne	.sound_ok
 	moveq	#0,d2
@@ -4998,7 +5179,6 @@ AHIsub_SetSound:
 .sound_ok
 
 	mulu.w	#sound_SIZEOF,d1
-	move.l	p_Sounds(a3),a1
 	add.l	d1,a1
 
 	tst.l	d3
@@ -5556,6 +5736,11 @@ DMA_HandleInt:
 
 .set_dmalength
 	lsr.l	d2,d0				; Calc. destination samples
+	moveq	#2,d3
+	cmp.l	d3,d0
+	bhs.b	.length
+	move.l	d3,d0				; At least one word: AUDxLEN = 0 plays 65536
+.length
 	move.l	d0,d3
 	lsr.l	#1,d3				; # of words, round to lower
 	move.w	d3,ch_DMALength(a5)
@@ -5698,6 +5883,19 @@ CopySampleError
 * Collect 4 samples and write a full longword to the chipmem buffer
 CopySample:
 .loop
+ IFGE	__CPU-68020	;020+ can do uneven word access, if necessary
+	move.w	(a2),d3
+	add.l	d2,a2
+	move.b	(a2),d3
+	add.l	d2,a2
+	swap	d3
+	move.w	(a2),d3
+	add.l	d2,a2
+	move.b	(a2),d3
+	add.l	d2,a2
+	move.l	d3,(a1)+
+	dbf	d0,.loop
+ ELSE
 	move.b	(a2),d3
 	add.l	d2,a2
 	lsl.l	#8,d3
@@ -5711,5 +5909,6 @@ CopySample:
 	add.l	d2,a2
 	move.l	d3,(a1)+
 	dbf	d0,.loop
+ ENDC
 	rts
 EndCode:

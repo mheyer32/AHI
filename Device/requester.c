@@ -662,7 +662,10 @@ static void CloseWindowSafely( struct Window *win )
     /* send back any messages for this window 
      * that have not yet been processed
      */
-    StripIntuiMessagesAHI( win->UserPort, win );
+    if( win->UserPort != NULL )
+    {
+      StripIntuiMessagesAHI( win->UserPort, win );
+    }
 
     /* clear UserPort so Intuition will not free it */
     win->UserPort = NULL;
@@ -721,7 +724,8 @@ static BOOL HandleReq( struct AHIAudioModeRequesterExt *req )
       {
         if(req->IntuiMsgFunc)
           CallHookPkt(req->IntuiMsgFunc,req,imsg);
-        // else what to do??? Reply and forget? FIXIT!
+        else
+          GT_ReplyIMsg(imsg);
         continue;
       }
 
@@ -823,6 +827,7 @@ static BOOL HandleReq( struct AHIAudioModeRequesterExt *req )
           {
             // ERROR! Quit.
             done=TRUE;
+            rc=FALSE;
             break;
           }
         break;
@@ -1443,6 +1448,7 @@ _AHI_AudioRequestA( struct AHIAudioModeRequester* req_in,
     SetIoErr(ERROR_NO_MORE_ENTRIES);
     ExtCloseCatalog(req->Catalog);
     req->Catalog = FALSE;
+    req->PositiveText = req->NegativeText = NULL;
     return FALSE;
   }
 
@@ -1469,7 +1475,10 @@ _AHI_AudioRequestA( struct AHIAudioModeRequester* req_in,
     screen     = pub_screen;
   }
 
-  CalculateWindowSizePos( req, screen );
+  if( screen != NULL ) // Or the window won't open
+  {
+    CalculateWindowSizePos( req, screen );
+  }
 
   // Clear ownIDCMP flag
   req->Flags &= ~ownIDCMP;
@@ -1606,6 +1615,8 @@ _AHI_AudioRequestA( struct AHIAudioModeRequester* req_in,
                 TAG_DONE);
         }
         
+        rc=FALSE; // Until HandleReq() says something else
+
         // Add menus
         if((req->Menu=CreateMenus(reqnewmenu, 
             GTMN_FullMenu, TRUE,
@@ -1663,12 +1674,16 @@ _AHI_AudioRequestA( struct AHIAudioModeRequester* req_in,
     req->vi=NULL;
     FreeGadgets(req->Gadgets);
     req->Gadgets=NULL;
-      FreeVec(node);
   }
   else // no window
   {
     SetIoErr(ERROR_NO_FREE_STORE);
     rc=FALSE;
+  }
+
+  while((node=(struct IDnode *) RemHead((struct List *) req->list)) != NULL)
+  {
+    FreeVec(node);
   }
 
   ExtCloseCatalog(req->Catalog);
