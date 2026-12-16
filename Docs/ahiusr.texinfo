@@ -1683,13 +1683,14 @@ CPU cycles than the ``stereo'' mode.
 @itemx Fast stereo++
 Mode files written for @sc{Ahi} 4, including @file{PAULA}, also
 describe ``Fast'' modes.  In @sc{Ahi} 4 these modes mixed 8 bit samples
-with multiplication tables, with 32 instead of 256 volume levels, and
-rounded the volume of 16 bit samples to a power of 2.
+with multiplication tables, with 32 volume levels, and rounded the volume
+of 16 bit samples to a power of 2.
 @file{ahi.device} 6 skips the ``Fast'' modes, so they are not listed in
-audio mode requesters or in the preferences editor.  Its LoFi stereo
-modes, and with the 68000 build also its LoFi mono modes, mix 8 bit
-samples through lookup tables and 16 bit samples with one multiplication
-per sample, without reducing the volume precision.
+audio mode requesters or in the preferences editor.  Its LoFi modes mix
+8 bit samples with 13 bits of volume, and 16 bit samples with the full
+volume.  The LoFi stereo modes, and with the 68000 build also the LoFi
+mono modes, mix 8 bit samples through lookup tables and 16 bit samples
+with one multiplication per sample.
 
 
 @cindex HiFi Mono (audio mode)

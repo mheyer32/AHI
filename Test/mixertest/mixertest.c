@@ -60,7 +60,7 @@ static int segment_tests(void)
     void *a = original, *b = optimized, *c = reference;
     LONG remaining = counts[n];
     int use_table = !direction && !stop &&
-                    ((WORD)(gains[g] >> 8) != 0 || (WORD)(gains[r] >> 8) != 0);
+                    ((WORD)(gains[g] >> 3) != 0 || (WORD)(gains[r] >> 3) != 0);
     /* Each gain pair covers all 256 byte values at unit rate, plus a
        fractional/short segment. Direction, stopping and splitting are
        exercised for both; avoid a redundant full Cartesian rate matrix. */
@@ -366,8 +366,9 @@ static int large_count_tests(void)
     0, 0x40000000LL, 0x100000000LL, 0x200000000LL
   };
   unsigned n, overwrite, rate;
-  BuildMixTable(cache[0].samples, 1);
-  BuildMixTable(cache[1].samples, 2);
+  /* Entries are (sample * gain) >> 5: -1 and -2 for the sample -1 */
+  BuildMixTable(cache[0].samples, 32);
+  BuildMixTable(cache[1].samples, 64);
   for(n = 0; n < sizeof counts / sizeof counts[0]; ++n)
   for(overwrite = 0; overwrite < 2; ++overwrite)
   for(rate = 0; rate < 4; ++rate)
@@ -503,8 +504,8 @@ static int alias_tests(void)
   static const unsigned destination_offsets[] = {0, 4, 0};
   static const Fixed64 adds[] = {0x40000000LL, 0x100000000LL, 0x200000000LL};
   unsigned n, i, rate;
-  BuildMixTable(cache[0].samples, 256);
-  BuildMixTable(cache[1].samples, 128);
+  BuildMixTable(cache[0].samples, 0x10000 >> 3);
+  BuildMixTable(cache[1].samples, 0x8000 >> 3);
   for(n = 0; n < 3; ++n)
   for(rate = 0; rate < 3; ++rate)
   {
@@ -612,7 +613,9 @@ static int mix_tests(void)
 static int table_build_tests(void)
 {
   static const LONG gains[] = {
-    0, 1, -1, 257, -257, 516, -516, 517, -517, 32767, -32768
+    0, 1, -1, 31, -31, 32, -32, -33, 257, -257, 516, -516, 517, -517,
+    0x1fff, 0x2000, -0x2000, 32 * 516, -32 * 516, 32 * 517, -32 * 517,
+    32767, -32768
   };
   WORD native[258];
   unsigned g, i;
@@ -622,7 +625,7 @@ static int table_build_tests(void)
     BuildMixTable(native + 1, gains[g]);
     if(native[0] != 0x1234 || native[257] != 0x1234) return 1;
     for(i = 0; i < 256; ++i)
-      if(native[i+1] != (WORD)((BYTE)i * gains[g]))
+      if(native[i+1] != (WORD)(((BYTE)i * gains[g]) >> 5))
       {
         printf("FAIL table gain%u sample%u\n", g, i);
         return 1;
@@ -1033,8 +1036,8 @@ static LONG ModelLofi(const struct LofiKind *k, int legacy, LONG samples,
     }
     else
     {
-      out_l = (gl >> 8) * l;                             /* asr.l #8, muls.w */
-      out_r = (gr >> 8) * r;
+      out_l = ((WORD)(gl >> 3) * l) >> 5;           /* asr.l #3, muls.w, asr.l #5 */
+      out_r = ((WORD)(gr >> 3) * r) >> 5;
       mono = out_l + out_r;
     }
     if(k->stereo)
@@ -1214,8 +1217,8 @@ static int backend_tests(void)
                  &differs, &final) || !differs)
       return printf("FAIL byte precision\n");
     for(i = 0; i < 1100; ++i) reference[i] = (UWORD)(0x7ffe + i * 19);
-    BuildMixTable(cache[0].samples, 0x12345 >> 8);
-    BuildMixTable(cache[1].samples, -0x6789b >> 8);
+    BuildMixTable(cache[0].samples, (WORD)(0x12345 >> 3));
+    BuildMixTable(cache[1].samples, (WORD)(-0x6789b >> 3));
     if(AddLofiByteStereoTableC(64, cache[0].samples, cache[1].samples, source,
                                &t, 0xb9f01234LL, &table_phase) != 64 ||
        table_phase != final || memcmp(original, reference, sizeof original))
@@ -1305,9 +1308,9 @@ format_case( ADDFUNC *routine, APTR src, int mode, LONG gl, LONG gr,
   LONG l = 0x12345678, r = 0x76543210, expected, actual;
   void *a = original + 1, *b = optimized + 1;
   APTR data = src, oracle = src;
-  int left = words ? gl != 0 : (WORD) (gl >> 8) != 0;
+  int left = words ? gl != 0 : (WORD) (gl >> 3) != 0;
   int right = !single_routine(routine)
-              && (words ? gr != 0 : (WORD) (gr >> 8) != 0);
+              && (words ? gr != 0 : (WORD) (gr >> 3) != 0);
   /* Only the forward routines have table entries. */
   int capable = routine == (ADDFUNC *)AddLofiBytesStereo
 #ifdef MIX_WORD_HELPERS
@@ -1389,9 +1392,9 @@ format_case( ADDFUNC *routine, APTR src, int mode, LONG gl, LONG gr,
       return printf("FAIL format %s table state\n", name);
     for(i = 0; count == 17 && mode == 0 && i < 256; ++i)
       if( ( left_samples != NULL &&
-            left_samples[i] != (UWORD) ((ULONG) (WORD) (gl >> 8) * (ULONG) (BYTE) i) ) ||
+            left_samples[i] != (UWORD) (((LONG) (WORD) (gl >> 3) * (BYTE) i) >> 5) ) ||
           ( right_samples != NULL &&
-            right_samples[i] != (UWORD) ((ULONG) (WORD) (gr >> 8) * (ULONG) (BYTE) i) ) )
+            right_samples[i] != (UWORD) (((LONG) (WORD) (gr >> 3) * (BYTE) i) >> 5) ) )
         return printf("FAIL format %s table entry\n", name);
   }
   ++checks;
@@ -1444,10 +1447,10 @@ format_large( ADDFUNC *routine, int bytes, LONG gl, LONG gr, Fixed64 add,
 #ifdef MIX_WORD_HELPERS
      cd.cd_TableWords ? 0 :
 #endif
-     cd.cd_LeftTable == NULL || cd.cd_LeftTable->gain != (WORD) (gl >> 8) ||
+     cd.cd_LeftTable == NULL || cd.cd_LeftTable->gain != (WORD) (gl >> 3) ||
      ( single_routine(routine)
        ? cd.cd_RightTable != NULL
-       : cd.cd_RightTable == NULL || cd.cd_RightTable->gain != (WORD) (gr >> 8) ))
+       : cd.cd_RightTable == NULL || cd.cd_RightTable->gain != (WORD) (gr >> 3) ))
   {
     free(data); free(a); free(b);
     return printf("FAIL format %s table state\n", name);
@@ -1529,7 +1532,7 @@ step_overlap_tests(void)
 }
 
 /* Whether a table path considers this side audible. */
-#define table_side( gain, words ) ( (words) ? (gain) != 0 : (WORD) ((gain) >> 8) != 0 )
+#define table_side( gain, words ) ( (words) ? (gain) != 0 : (WORD) ((gain) >> 3) != 0 )
 
 static int
 format_tests(void)

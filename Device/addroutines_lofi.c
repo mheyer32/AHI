@@ -34,14 +34,15 @@
    same output:
    - The phase has 16 fractional bits: the low word of Add is ignored and
      the low word of Offset is kept.
-   - Byte sources use a gain with 8 fractional bits.
+   - Byte sources multiply by the word of the scale with 13 fractional
+     bits and drop 5 bits of the product, rounding down.
    - Stereo word sources mixed to mono scale each side before adding.
    - A reverse position lies in (integer, integer + 1], so fraction 0 is its
      upper end.  It is biased while mixing to let offseti remain its index. */
 
 #define LOFI_STEP( add )                 ( ( add ) & ~ (Fixed64) 0xffff )
 #define LOFI_BYTE( byte )                byte
-#define LOFI_BYTE_GAIN( scale, sample )  (WORD) ( scale >> 8 ) * (WORD) sample
+#define LOFI_BYTE_GAIN( scale, sample )  ( ( (WORD) ( scale >> 3 ) * (WORD) sample ) >> 5 )
 #define LOFI_BYTE_SUM( products )        ( products )
 #define LOFI_WORDS_MONO( left, right )   ( ( ( left ) >> 16 ) + ( ( right ) >> 16 ) )
 #define LOFI_REVERSE_START( offset )     LofiReverseStart( offset )

@@ -923,9 +923,10 @@ TableFrameSize( struct AHIPrivAudioCtrl *audioctrl, struct AHIChannelData *cd )
   return cd->cd_TableFrame;
 }
 
-/* The gains of a table path: the scale itself for 16-bit sources, its
-   upper 16 bits for byte sources. A single-source mono routine mixes with
-   the left scale only. Call after TableFrameSize(). */
+/* The gains of a table path: the scale itself for 16-bit sources, the
+   word that the byte routines multiply by (the scale with 13 fractional
+   bits) for byte sources. A single-source mono routine mixes with the
+   left scale only. Call after TableFrameSize(). */
 static void
 TableGains( struct AHIChannelData *cd, LONG *left, LONG *right )
 {
@@ -933,8 +934,8 @@ TableGains( struct AHIChannelData *cd, LONG *left, LONG *right )
   *right = cd->cd_TableSingle ? 0 : cd->cd_ScaleRight;
   if( !cd->cd_TableWords )
   {
-    *left = (WORD) ( *left >> 8 );
-    *right = (WORD) ( *right >> 8 );
+    *left = (WORD) ( *left >> 3 );
+    *right = (WORD) ( *right >> 3 );
   }
 }
 

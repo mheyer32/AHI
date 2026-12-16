@@ -16,16 +16,33 @@
  .endif
 	.endm
 
-/* Fill the negative and positive byte halves with exact WORD products. */
+/* Fill the table with the low words of (sample * gain) >> 5, as the byte
+   routines mix: entries 0-127 for samples 0 to 127, then -128 to -1.
+   Write gain = 32q + r (0 <= r < 32).
+
+   With r = 0 each entry is the exact product sample * q, as for every
+   scale the 8-bit gains of earlier versions held exactly. Two entries
+   per long then grow by 2q at once: adjacent low lanes cannot wrap
+   within either signed-byte half when |q| <= 65535/127, and a negative
+   step always carries into the high lane, so its increment is reduced
+   by that carry. The final update is unused.
+
+   Otherwise the next sample adds q to an entry, plus one when r more
+   32nds carry. Those 32nds sit in the upper bits of d2, so the carry of
+   add.w is the one addx.w needs. Both halves start at a multiple of 32
+   (0 and -128), with no 32nds pending. */
 	.globl	_BuildMixTable
 _BuildMixTable:
-	move.l	d2,-(sp)
-	move.l	8(sp),a0
+	movem.l	d2-d4,-(sp)
+	move.l	16(sp),a0
 	move.l	a0,a1
-	move.w	14(sp),d1
-	/* Adjacent low lanes cannot wrap within either signed-byte half when
-	   |gain| <= 65535/127. A negative step always carries into the high lane;
-	   subtract that carry from its increment. The final update is unused. */
+	move.w	22(sp),d1
+	move.w	d1,d3
+	asr.w	#5,d3
+	moveq	#31,d0
+	and.w	d0,d1
+	bne	.Lbuild_table_fraction
+	move.w	d3,d1
 	move.w	d1,d2
 	bpl.b	1f
 	neg.w	d2
@@ -43,7 +60,7 @@ _BuildMixTable:
 	move.w	d1,d2
 	swap	d1
 	move.w	d2,d1
-	tst.w	14(sp)
+	tst.w	d3
 	bpl.b	1f
 	sub.l	#0x10000,d1
 1:
@@ -51,9 +68,9 @@ _BuildMixTable:
 	bsr.b	.Lbuild_table_fast
 	move.l	a1,a0
 	moveq	#0,d0
-	move.w	14(sp),d0
+	move.w	d3,d0
 	bsr.b	.Lbuild_table_fast
-	move.l	(sp)+,d2
+	movem.l	(sp)+,d2-d4
 	rts
 .Lbuild_table_fast:
 	moveq	#7,d2
@@ -72,7 +89,7 @@ _BuildMixTable:
 	bsr.b	.Lbuild_table_word_half
 	move.l	a1,a0
 	bsr.b	.Lbuild_table_word_half
-	move.l	(sp)+,d2
+	movem.l	(sp)+,d2-d4
 	rts
 .Lbuild_table_word_half:
 	moveq	#15,d2
@@ -82,6 +99,28 @@ _BuildMixTable:
 	add.w	d1,d0
 	.endr
 	dbra	d2,.Lbuild_table_word_loop
+	rts
+.Lbuild_table_fraction:
+	moveq	#11,d4
+	lsl.w	d4,d1
+	moveq	#0,d0
+	bsr.b	.Lbuild_table_half
+	move.w	22(sp),d0
+	lsl.w	#2,d0
+	neg.w	d0
+	bsr.b	.Lbuild_table_half
+	movem.l	(sp)+,d2-d4
+	rts
+.Lbuild_table_half:
+	moveq	#0,d2
+	moveq	#15,d4
+.Lbuild_table_loop:
+	.rept	8
+	move.w	d0,(a0)+
+	add.w	d1,d2
+	addx.w	d3,d0
+	.endr
+	dbra	d4,.Lbuild_table_loop
 	rts
 
 	/* Single-byte sources with WORD tables keep the original byte
@@ -689,6 +728,9 @@ TL_BYTES	= 16
 TL_WRAPS	= 20
 TL_REST		= 24
 	.macro	table_entry name, operation, size=1, pair=0, kind=word, mono=0
+	/* Hunks load 8-byte aligned. Aligning each helper keeps its loops
+	   where the 68060 fetches them best, whatever comes before. */
+	.balignw 8,0x4e71
 	.globl	\name
 \name:
 	movem.l	d2-d7/a2-a4,-(sp)
